@@ -1,0 +1,401 @@
+import 'dart:io';
+
+import 'package:exiftool_ui/core/exiftool.dart';
+import 'package:exiftool_ui/core/exiftool_locator.dart';
+import 'package:exiftool_ui/core/settings_store.dart';
+import 'package:exiftool_ui/ops/date_ops.dart';
+import 'package:exiftool_ui/state/app_model.dart';
+import 'package:exiftool_ui/ui/actions/date_section.dart';
+import 'package:exiftool_ui/ui/app_theme.dart';
+import 'package:exiftool_ui/ui/file_table.dart';
+import 'package:exiftool_ui/ui/home_screen.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import '../support/helpers.dart';
+
+/// The window against a real ExifTool: select, filter, sort, then run an
+/// operation from the date panel and rename from the rename panel.
+/// Skipped when no ExifTool can be found.
+void main() {
+  ExifTool? available;
+  late Directory root;
+  late AppModel model;
+
+  setUpAll(() async => available = await findExifTool());
+  tearDownAll(() async => available?.dispose());
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('exiftool_ui_window_');
+    model = AppModel(
+      store: SettingsStore(givenPath: p.join(root.path, 'settings.json')),
+      searchRoots: [Directory.current.path],
+    );
+  });
+
+  tearDown(() {
+    model.dispose();
+    deleteTemp(root);
+  });
+
+  String image(String name) {
+    final file = File(p.join(root.path, name))..writeAsBytesSync(File('test/data/sample.jpg').readAsBytesSync());
+    return file.path;
+  }
+
+  Widget app() => MaterialApp(
+        theme: buildTheme(Brightness.light),
+        themeMode: ThemeMode.light,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: HomeScreen(model: model),
+      );
+
+  /// Everything that talks to ExifTool or the disk runs on the real clock.
+  Future<void> real(WidgetTester tester, Future<void> Function() action) async {
+    await tester.runAsync(action);
+  }
+
+  /// Lets animations finish and pending frames render. Not `pumpAndSettle`:
+  /// the picture and the tags of the selected file are still loading in a
+  /// test, and their spinners would never let that settle.
+  Future<void> calm(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  /// Waits, on the real clock, until [condition] holds in the window: for
+  /// work ExifTool does outside an operation, such as a rename's dry run.
+  ///
+  /// The clock of the test is moved as well. Work that starts from a tap
+  /// runs in the test's fake time, and `Process.start` begins with a timer
+  /// of no length that only fires when that clock moves; real time alone
+  /// leaves it waiting forever.
+  Future<void> until(WidgetTester tester, bool Function() condition) async {
+    await tester.pump();
+    for (var attempt = 0; attempt < 400 && !condition(); attempt++) {
+      await real(tester, () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await calm(tester);
+  }
+
+  /// Waits for a running operation, then renders what it changed.
+  Future<void> settle(WidgetTester tester) async {
+    await until(tester, () => !model.busy);
+  }
+
+  /// Opens the window with the given files in the list.
+  Future<void> open(WidgetTester tester, List<String> names) async {
+    // A window of a usual size: on the runner's small default, the lower
+    // part of the panels is never built.
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await real(tester, () async {
+      await model.load(systemLocale: 'zh_CN');
+      await model.addPaths([for (final name in names) image(name)]);
+    });
+    await tester.pumpWidget(app());
+    await calm(tester);
+  }
+
+  Finder row(String name) => find.descendant(of: find.byType(FileTable), matching: find.text(name));
+
+  /// The fields of the date page; its first one is the date the "set" mode
+  /// writes.
+  Finder dateFields() => find.descendant(of: find.byType(DateSection), matching: find.byType(TextField));
+  Finder dateField() => dateFields().first;
+
+  Future<void> click(WidgetTester tester, Finder finder, {bool control = false, bool shift = false}) async {
+    if (control) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(finder);
+    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+  }
+
+  Future<void> openActions(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(Tab, '操作'));
+    await calm(tester);
+  }
+
+  /// Chooses an entry of the date page's menu of operations: the first of
+  /// its menus, above the parameters.
+  Future<void> pickMode(WidgetTester tester, String title) async {
+    await tester.tap(find.descendant(
+      of: find.byType(DateSection),
+      matching: find.byWidgetPredicate((widget) => widget is DropdownButtonFormField),
+    ).first);
+    await tester.pump(const Duration(milliseconds: 500));
+    // The open menu lies over the page, so its entry is the last of the two.
+    await tester.tap(find.text(title).last);
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  testWidgets('lists the files, selects like a file manager, filters and sorts', (tester) async {
+    await open(tester, ['IMG_10.jpg', 'IMG_2.jpg', 'DSC_001.jpg', 'photo 001.jpg']);
+
+    expect(model.exiftool, isNotNull, reason: model.exiftoolProblem);
+    expect(find.textContaining('共 4 个文件'), findsOneWidget);
+    // By name, and by number within the name: IMG_2 before IMG_10.
+    expect(model.visible.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_2.jpg', 'IMG_10.jpg', 'photo 001.jpg']);
+
+    // A click selects one file only, and at once.
+    await click(tester, row('IMG_2.jpg'));
+    expect(model.selectedEntries.map((entry) => entry.name), ['IMG_2.jpg']);
+    expect(model.current?.name, 'IMG_2.jpg');
+
+    // Ctrl+click adds.
+    await click(tester, row('DSC_001.jpg'), control: true);
+    expect(model.selectedEntries.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_2.jpg']);
+
+    // Shift+click takes the range from the last click to this one.
+    await click(tester, row('photo 001.jpg'), shift: true);
+    expect(model.selectedEntries.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_2.jpg', 'IMG_10.jpg', 'photo 001.jpg']);
+
+    // Ctrl+click on a selected file removes it.
+    await click(tester, row('IMG_2.jpg'), control: true);
+    expect(model.selectedEntries.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_10.jpg', 'photo 001.jpg']);
+
+    // The filter keeps matching names only.
+    await tester.enterText(find.byType(TextField).first, 'IMG_*.jpg');
+    await calm(tester);
+    expect(row('IMG_2.jpg'), findsOneWidget);
+    expect(row('DSC_001.jpg'), findsNothing);
+    expect(find.textContaining('显示 2 个'), findsOneWidget);
+    expect(find.textContaining('被筛选隐藏'), findsOneWidget);
+    expect(model.selectedCount, 3);
+    expect(model.selectedEntries.length, 1);
+    await tester.enterText(find.byType(TextField).first, '');
+    await calm(tester);
+    expect(row('DSC_001.jpg'), findsOneWidget);
+
+    // Clicking the column that already sorts reverses the order.
+    await tester.tap(find.text('文件名'));
+    await calm(tester);
+    expect(tester.getTopLeft(row('IMG_10.jpg')).dy, lessThan(tester.getTopLeft(row('IMG_2.jpg')).dy));
+    await tester.tap(find.text('文件名'));
+    await calm(tester);
+    expect(tester.getTopLeft(row('IMG_2.jpg')).dy, lessThan(tester.getTopLeft(row('IMG_10.jpg')).dy));
+
+    // Select all, then none.
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+    expect(model.selectedCount, 4);
+    await tester.tap(find.byTooltip('取消选择（Esc）'));
+    await tester.pump();
+    expect(model.selectedCount, 0);
+  });
+
+  testWidgets('sets a date from the date panel: preview, confirm, done', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg', 'c.jpg']);
+
+    await click(tester, row('a.jpg'));
+    await click(tester, row('c.jpg'), control: true);
+    await openActions(tester);
+    expect(find.textContaining('下面的操作作用于已选的 2 个文件'), findsOneWidget);
+
+    await tester.enterText(dateField(), '2024-01-15 10:30:00');
+    await tester.pump();
+    await tester.tap(find.text('预览变更…'));
+    await calm(tester);
+
+    // The preview says what will change, file by file and tag by tag.
+    final title = find.text('确认变更：设置日期时间');
+    final dialog = find.byType(AlertDialog);
+    expect(title, findsOneWidget);
+    expect(find.textContaining('2 个文件会被更改'), findsOneWidget);
+    expect(find.text('拍摄时间'), findsWidgets);
+    expect(find.text('2024-01-15 10:30:00'), findsWidgets);
+    // The command as it will really be given: one file per argument.
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('-AllDates=2024:01:15 10:30:00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('"-AllDates=2024:01:15 10:30:00" a.jpg c.jpg')),
+      findsOneWidget,
+    );
+    // Nothing is written before the confirmation.
+    expect(model.files.every((entry) => entry.dateOriginal == null), isTrue);
+
+    await tester.tap(find.text('取消'));
+    await calm(tester);
+    expect(title, findsNothing);
+    expect(model.files.every((entry) => entry.dateOriginal == null), isTrue);
+    expect(model.log, isEmpty);
+
+    await tester.tap(find.text('预览变更…'));
+    await calm(tester);
+    expect(title, findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '执行'));
+    await settle(tester);
+
+    expect(model.log, hasLength(1));
+    expect(model.visible.map((entry) => entry.dateOriginal), [
+      DateTime(2024, 1, 15, 10, 30), null, DateTime(2024, 1, 15, 10, 30),
+    ]);
+    expect(title, findsNothing);
+    expect(find.textContaining('完成：2 个完成'), findsOneWidget);
+    expect(find.textContaining('已选 2 个'), findsOneWidget);
+  });
+
+  testWidgets('a date that cannot be read is refused with a message', (tester) async {
+    await open(tester, ['a.jpg']);
+    await tester.tap(find.text('全选'));
+    await openActions(tester);
+
+    await tester.enterText(dateField(), 'not a date');
+    await tester.pump();
+    expect(find.text('认不出这个日期'), findsOneWidget);
+    await tester.tap(find.text('预览变更…'));
+    await calm(tester);
+
+    expect(find.text('无法执行'), findsOneWidget);
+    expect(find.textContaining('日期和时间认不出来'), findsOneWidget);
+    expect(model.log, isEmpty);
+    expect(model.files.single.dateOriginal, isNull);
+  });
+
+  testWidgets('another operation picked from the menu brings its own fields', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg']);
+    await tester.tap(find.text('全选'));
+    await openActions(tester);
+    expect(dateField(), findsOneWidget);
+    // Every operation shows the command it stands for.
+    expect(find.textContaining('-AllDates=2024:01:15 10:30:00'), findsOneWidget);
+
+    await pickMode(tester, '文件创建/修改时间跟随拍摄时间');
+    expect(find.text('跟随哪个'), findsOneWidget);
+    expect(dateFields(), findsNothing);
+    expect(
+      find.text('exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" *.jpg -overwrite_original'),
+      findsOneWidget,
+    );
+
+    await pickMode(tester, '按顺序递增时间');
+    expect(dateField(), findsOneWidget);
+    expect(find.text('每个递增（秒）'), findsOneWidget);
+    expect(find.textContaining(r'${filesequence'), findsOneWidget);
+  });
+
+  testWidgets('operation buttons stay grey until files are selected, on every page', (tester) async {
+    await open(tester, ['a.jpg']);
+    await openActions(tester);
+    FilledButton filled(String text) => tester.widget<FilledButton>(find.widgetWithText(FilledButton, text));
+    OutlinedButton outlined(String text) => tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, text));
+
+    expect(find.textContaining('还没有选中文件'), findsOneWidget);
+    expect(filled('预览变更…').onPressed, isNull);
+    // The button of the toolbar: the warning line has one of its own.
+    await tester.tap(find.widgetWithText(OutlinedButton, '全选'));
+    await tester.pump();
+    expect(find.textContaining('下面的操作作用于已选的 1 个文件'), findsOneWidget);
+    expect(filled('预览变更…').onPressed, isNotNull);
+
+    // Pages that were built before anything was selected follow too.
+    for (final (tab, text) in const [
+      ('重命名', '预览新文件名…'),
+      ('标签', '预览变更…'),
+      ('清除/复制', '预览清除效果…'),
+      ('导出', '选择位置并导出…'),
+      ('位置/缩略图', '预览写入位置…'),
+    ]) {
+      await tester.tap(find.widgetWithText(Tab, tab));
+      await tester.pump();
+      expect(filled(text).onPressed, isNotNull, reason: tab);
+    }
+    expect(outlined('清除位置信息…').onPressed, isNotNull);
+  });
+
+  testWidgets('renames by date and undoes it', (tester) async {
+    await open(tester, ['x.jpg', 'y.jpg']);
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+
+    // Give the files dates first, straight through the model.
+    await real(tester, () => model.run(sequenceDates(model.selectedEntries, DateTime(2024, 1, 15, 10), const Duration(seconds: 5), write: model.writeOptions())));
+    await calm(tester);
+
+    await openActions(tester);
+    await tester.tap(find.widgetWithText(Tab, '重命名'));
+    await calm(tester);
+    await tester.tap(find.text('预览新文件名…'));
+    // The dry run is real work for ExifTool.
+    await until(tester, () => find.text('确认变更：按日期重命名').evaluate().isNotEmpty);
+
+    expect(find.text('IMG_20240115_100000.jpg'), findsOneWidget);
+    expect(find.text('IMG_20240115_100005.jpg'), findsOneWidget);
+    // The dry run is in the log too, and nothing has been renamed yet.
+    expect(model.log, hasLength(2));
+    expect(model.visible.map((entry) => entry.name), ['x.jpg', 'y.jpg']);
+
+    await tester.tap(find.widgetWithText(FilledButton, '执行'));
+    await settle(tester);
+    expect(model.visible.map((entry) => entry.name), ['IMG_20240115_100000.jpg', 'IMG_20240115_100005.jpg']);
+    expect(model.selectedCount, 2);
+    expect(model.canUndoRename, isTrue);
+
+    final undo = find.text('撤销上次重命名（2 个文件）');
+    await tester.ensureVisible(undo);
+    await tester.pump();
+    await tester.tap(undo);
+    await settle(tester);
+    expect(model.visible.map((entry) => entry.name), ['x.jpg', 'y.jpg']);
+    expect(model.canUndoRename, isFalse);
+    expect(model.log.last.title, '撤销重命名');
+  });
+
+  testWidgets('the log panel shows what was asked of ExifTool', (tester) async {
+    await open(tester, ['a.jpg']);
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+    await openActions(tester);
+    await tester.enterText(dateField(), '2024-01-01 00:00:00');
+    await tester.pump();
+    await tester.tap(find.text('预览变更…'));
+    await calm(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '执行'));
+    await settle(tester);
+
+    expect(find.text('日志（1）'), findsOneWidget);
+    await tester.tap(find.text('日志（1）'));
+    await calm(tester);
+    final entry = find.textContaining(RegExp(r'^\d\d:\d\d:\d\d  设置日期时间$'));
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
+    await calm(tester);
+    expect(find.textContaining('-AllDates=2024:01:01 00:00:00'), findsWidgets);
+  });
+
+  testWidgets('without ExifTool the window says so instead of failing', (tester) async {
+    final bare = AppModel(
+      store: SettingsStore(givenPath: p.join(root.path, 'settings.json')),
+      locator: ExifToolLocator(isWindows: true, environment: {}, probe: (_) async => null),
+    );
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await real(tester, () => bare.load(systemLocale: 'zh_CN'));
+    addTearDown(bare.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.light),
+      home: HomeScreen(model: bare),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+      locale: const Locale('zh', 'CN'),
+    ));
+    await calm(tester);
+    expect(find.text('没有可用的 ExifTool'), findsOneWidget);
+    expect(find.text('去设置'), findsOneWidget);
+    expect(find.text('列表是空的'), findsOneWidget);
+  });
+}

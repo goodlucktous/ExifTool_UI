@@ -1,0 +1,280 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import '../../i18n/i18n.dart';
+import '../../ops/backup_ops.dart';
+import '../../ops/plan.dart';
+import '../../ops/strip_copy_ops.dart';
+import '../../state/app_model.dart';
+import '../common.dart';
+import '../pickers.dart';
+import '../run_flow.dart';
+
+/// Removing metadata, copying it from another file, and the backups.
+class StripCopySection extends StatefulWidget {
+  const StripCopySection({super.key, required this.model});
+
+  final AppModel model;
+
+  @override
+  State<StripCopySection> createState() => _StripCopySectionState();
+}
+
+class _StripCopySectionState extends State<StripCopySection> {
+  var _keepOrientation = true;
+  var _keepExif = false;
+  var _dropGps = false;
+  var _keepColorProfile = true;
+  var _keepXmp = false;
+  var _keepIptc = false;
+
+  var _copyMode = CopyMode.everything;
+  String? _reference;
+
+  StripOptions get _options => StripOptions(
+        keepOrientation: _keepOrientation,
+        keepExif: _keepExif,
+        dropGps: _dropGps,
+        keepColorProfile: _keepColorProfile,
+        keepXmp: _keepXmp,
+        keepIptc: _keepIptc,
+      );
+
+  Future<OpPlan?> _stripPlan() async {
+    final model = widget.model;
+    final files = _selected(model);
+    return stripMetadata(
+      files,
+      _options,
+      model.writeOptions(),
+      before: await readCheckTags(model.exiftool!, files),
+    );
+  }
+
+  Future<OpPlan?> _copyPlan() async {
+    final model = widget.model;
+    final files = _selected(model);
+    final reference = _reference;
+    if (reference == null) throw ArgumentError(tr('请先选择一个参考文件'));
+    if (!File(reference).existsSync()) throw ArgumentError(tr('参考文件已经不存在了：{path}', {'path': reference}));
+    return copyMetadata(
+      files,
+      reference,
+      _copyMode,
+      model.writeOptions(),
+      referenceTags: await readCheckTags(model.exiftool!, [reference]),
+      targetTags: await readCheckTags(model.exiftool!, files),
+    );
+  }
+
+  List<String> _selected(AppModel model) {
+    final files = model.selectedEntries.map((entry) => entry.path).toList();
+    if (files.isEmpty) throw ArgumentError(tr('请先在列表里选择文件'));
+    return files;
+  }
+
+  Future<void> _pickReference() async {
+    final paths = await pickFiles();
+    if (paths.isNotEmpty && mounted) setState(() => _reference = paths.first);
+  }
+
+  /// A checkbox with a label and a line of explanation, all of it
+  /// clickable. Small on purpose: the words are part of the target.
+  Widget _check(
+    String label,
+    String detail,
+    bool value,
+    ValueChanged<bool> onChanged, {
+    bool enabled = true,
+  }) {
+    final theme = Theme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: enabled ? () => setState(() => onChanged(!value)) : null,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(2, 1, 2, 1),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Checkbox(
+              value: value,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+              onChanged: enabled ? (checked) => setState(() => onChanged(checked ?? false)) : null,
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: theme.textTheme.bodyMedium),
+                  Text(
+                    detail,
+                    style: theme.textTheme.bodySmall?.apply(
+                      color: enabled ? theme.colorScheme.onSurfaceVariant : theme.disabledColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = widget.model;
+    final reference = _reference;
+    return ActionPage(children: [
+      SectionCard(
+        title: tr('清除元数据'),
+        command: 'exiftool -All= --icc_profile:all -TagsFromFile @ -Orientation *.jpg',
+        subtitle: tr('把所选文件的元数据删掉，只留下勾选的部分。照片本身的内容不变。'),
+        icon: Icons.cleaning_services_outlined,
+        child: Column(
+          children: [
+            _check(tr('保留照片方向'), tr('去掉后，横着拍的照片在所有看图软件里都会变成躺着'), _keepOrientation, (value) => _keepOrientation = value),
+            _check(tr('保留拍摄信息'), tr('相机型号、曝光参数、拍摄时间等'), _keepExif, (value) {
+              _keepExif = value;
+              if (!value) _dropGps = false;
+            }),
+            _check(tr('同时删除位置信息'), tr('保留拍摄信息，但去掉 GPS 经纬度；分享照片前常用'), _dropGps, (value) => _dropGps = value, enabled: _keepExif),
+            _check(tr('保留色彩配置'), tr('去掉后颜色可能显示得不准，一般应保留'), _keepColorProfile, (value) => _keepColorProfile = value),
+            _check(tr('保留 XMP'), tr('编辑软件写入的信息：评分、标题、关键词等'), _keepXmp, (value) => _keepXmp = value),
+            _check(tr('保留 IPTC'), tr('记者、图库用的文字信息'), _keepIptc, (value) => _keepIptc = value),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ListenableBuilder(
+                listenable: model,
+                builder: (context, _) => FilledButton.tonalIcon(
+                  onPressed: model.selectedCount == 0 || model.busy ? null : () => launchPlan(context, model, _stripPlan),
+                  icon: const Icon(Icons.preview_outlined, size: 19),
+                  label: Text(tr('预览清除效果…')),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      SectionCard(
+        title: tr('从参考文件复制元数据'),
+        subtitle: tr('把一个文件的元数据复制到所选文件上，所选文件原有的同名标签会被覆盖。'),
+        command: tr('exiftool -TagsFromFile 参考文件.jpg -All:All *.jpg'),
+        icon: Icons.file_copy_outlined,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            RadioGroup<CopyMode>(
+              groupValue: _copyMode,
+              onChanged: (value) => setState(() => _copyMode = value!),
+              child: Column(
+                children: [
+                  for (final (mode, label, detail) in [
+                    (CopyMode.everything, tr('复制全部'), tr('拍摄信息、时间、作者等全部标签')),
+                    (CopyMode.allButGps, tr('复制全部，但不含位置'), tr('其余照搬，目标文件的位置信息会被清除')),
+                    (CopyMode.gpsOnly, tr('只复制位置信息'), tr('例如把同一地点拍摄的其他照片补上经纬度')),
+                  ])
+                    RadioListTile<CopyMode>(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                      value: mode,
+                      title: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+                      subtitle: Text(detail, style: Theme.of(context).textTheme.bodySmall),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: reference ?? '',
+                    child: Text(
+                      reference == null ? tr('还没有选参考文件') : tr('参考：{name}', {'name': p.basename(reference)}),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _pickReference,
+                  icon: const Icon(Icons.folder_open, size: 17),
+                  label: Text(tr('选择…')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ListenableBuilder(
+                listenable: model,
+                builder: (context, _) => FilledButton.tonalIcon(
+                  onPressed: model.selectedCount == 0 || model.busy ? null : () => launchPlan(context, model, _copyPlan),
+                  icon: const Icon(Icons.preview_outlined, size: 19),
+                  label: Text(tr('预览复制效果…')),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      ListenableBuilder(
+        listenable: model,
+        builder: (context, _) {
+          final entries = model.selectedEntries;
+          final withBackup = entries.where((entry) => entry.hasBackup).toList();
+          return SectionCard(
+            title: tr('备份'),
+            subtitle: tr('写入方式为“保留备份”时，每次写入前会留一份 <文件名>_original。'),
+            icon: Icons.history,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: withBackup.isEmpty || model.busy
+                          ? null
+                          : () => launchPlan(context, model, () async => restoreBackups(withBackup)),
+                      icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
+                      label: Text(withBackup.isEmpty
+                          ? tr('恢复备份')
+                          : tr('恢复 {n} 个文件的备份', {'n': withBackup.length})),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: withBackup.isEmpty || model.busy
+                          ? null
+                          : () => launchPlan(context, model, () async => deleteBackups(withBackup)),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: Text(withBackup.isEmpty
+                          ? tr('删除备份')
+                          : tr('删除 {n} 个备份', {'n': withBackup.length})),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Hint(
+                  withBackup.isEmpty
+                      ? tr('所选文件里没有带备份的。列表的“备份”列有“有”字的就是。')
+                      : tr('恢复会用备份覆盖现在的文件；删除备份后就不能再恢复了。'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ]);
+  }
+}

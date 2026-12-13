@@ -1,0 +1,37 @@
+1.修改终端所在目录所有jpg图片拍摄日期：
+exiftool "-AllDates=2024:01:15 10:30:00" "*.jpg" -overwrite_original
+
+2.已经修改好了EXIF拍摄时间，现在希望让文件系统时间与它保持一致，可以使用以下更简洁的命令：
+exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" *.jpg -overwrite_original
+
+3.同时修改EXIF时间、文件创建时间和文件修改时间：
+exiftool "-AllDates=2024:01:15 10:30:00" "-FileCreateDate=2024:01:15 10:30:00" "-FileModifyDate=2024:01:15 10:30:00
+
+4.可以用*/？代替部分字符来修改指定的某些文件：
+exiftool "-AllDates=2024:01:15 10:30:00" "IMG_*.jpg" -overwrite_original
+# 1. 只处理所有 IMG_ 开头的照片
+exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" "IMG_*.jpg" -overwrite_original
+
+# 2. 只处理所有 DSC_ 开头的照片
+exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" "DSC_*.jpg" -overwrite_original
+
+# 3. 精确匹配位数：IMG_ 加任意4个字符（1001、1002 都匹配）
+exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" "IMG_????.jpg" -overwrite_original
+
+# 4. 混合使用：匹配任意以 001 结尾的jpg（如 DSC_001.jpg）
+exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" "*001.jpg" -overwrite_original
+
+5.提取拍摄日期作为文件名：
+exiftool "-FileName<DateTimeOriginal" -d "%Y%m%d_%H%M%S%%-c.%%e" *.jpg -overwrite_original
+在格式字符串末尾添加 %%-c，可以自动为重名文件添加序号（如 _001, _002），避免文件被意外跳过或覆盖
+
+6.每个文件递增10秒：
+首先，按序号先给所有文件命名。
+其次，为所有照片设置一个相同的起始时间。例如，设置为 2024:01:15 10:00:00：
+exiftool -DateTimeOriginal="2024:01:15 10:00:00" -overwrite_original -ext jpg .
+最后，使用以下命令，根据文件名中的数字自动为每张照片增加相应的时间。关键在于 -DateTimeOriginal+<0:0:${filesequence;$_*=10} 这个参数
+exiftool "-DateTimeOriginal+<0:0:${filesequence;$_*=10}" -overwrite_original -ext jpg .
+
+
+
+-overwrite_original参数是覆盖原文件，不做备份

@@ -1,0 +1,40 @@
+﻿ExifTool UI 软件许可协议
+
+1. 本软件是免费软件，可以自由使用和分发，不收取任何费用。
+
+2. 本软件按“现状”提供，不附带任何明示或暗示的担保，包括但不限于适销性、
+   特定用途适用性和不侵权的担保。作者不对使用或无法使用本软件所造成的任何
+   直接或间接损失承担责任，包括但不限于文件损坏、元数据丢失、照片或视频
+   无法读取、业务中断及其他损失。
+
+3. 元数据的写入会修改文件。请在执行批量操作前自行备份重要文件，并先使用
+   程序提供的预览功能确认结果。因未备份而造成的损失由使用者自行承担。
+
+4. 本软件的元数据读写由 ExifTool 完成。ExifTool 由 Phil Harvey 开发，
+   按其自身的许可条款（Perl Artistic License 或 GPL）发布，版权归其作者所有。
+
+5. 安装或使用本软件，即表示你已阅读、理解并接受本协议。
+
+--------------------------------------------------------------------------
+
+ExifTool UI License
+
+1. This program is free software: it may be used and distributed at no cost.
+
+2. This program is provided "as is", without warranty of any kind, express or
+   implied, including but not limited to the warranties of merchantability,
+   fitness for a particular purpose and noninfringement. In no event shall the
+   author be liable for any direct or indirect loss arising from the use of or
+   inability to use this program, including but not limited to damaged files,
+   lost metadata, unreadable photos or videos, or business interruption.
+
+3. Writing metadata modifies files. Back up important files before running a
+   batch operation and confirm the result with the built-in preview first. Any
+   loss caused by missing backups is borne by the user.
+
+4. Metadata is read and written by ExifTool, developed by Phil Harvey and
+   distributed under its own terms (Perl Artistic License or GPL). Copyright
+   belongs to its author.
+
+5. Installing or using this program means you have read, understood and
+   accepted this license.
