@@ -378,7 +378,7 @@ Future<void> showAboutDialogFor(BuildContext context, {required String? exiftool
               const SizedBox(height: 8),
               Text(tr('使用的 ExifTool：{where}', {'where': exiftool ?? tr('没有找到')}), style: themeBody(context)),
               const SizedBox(height: 8),
-              Text(tr('本软件作者：Yuan Haiming。本软件是免费软件，按现状提供，使用中造成的任何损失由使用者自行承担。')),
+              Text(tr('本软件作者：BrightOcean。本软件是免费软件，按现状提供，使用中造成的任何损失由使用者自行承担。')),
               const SizedBox(height: 8),
               Text(tr('元数据的读写由 ExifTool 完成，ExifTool 由 Phil Harvey 开发。')),
             ],

@@ -9,7 +9,7 @@
 
 #define AppName "ExifTool UI"
 #define AppVersion "0.1.0"
-#define AppPublisher "Yuan Haiming"
+#define AppPublisher "BrightOcean"
 #define AppExeName "exiftool_ui.exe"
 #define SourceDir "..\..\dist\exiftool_ui"
 
@@ -19,7 +19,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-AppCopyright=Copyright (C) 2026 Yuan Haiming
+AppCopyright=Copyright (C) 2026 BrightOcean
 DefaultDirName={autopf}\ExifTool UI
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -39,7 +39,7 @@ MinVersion=10.0
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription={#AppName} Setup
 VersionInfoCompany={#AppPublisher}
-VersionInfoCopyright=Copyright (C) 2026 Yuan Haiming
+VersionInfoCopyright=Copyright (C) 2026 BrightOcean
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppVersion}
 

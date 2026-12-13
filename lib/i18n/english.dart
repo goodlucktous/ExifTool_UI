@@ -472,8 +472,8 @@ const Map<String, String> english = {
           'Every write is previewed, then run, then read back and checked.',
   '使用的 ExifTool：{where}': 'ExifTool in use: {where}',
   '没有找到': 'not found',
-  '本软件作者：Yuan Haiming。本软件是免费软件，按现状提供，使用中造成的任何损失由使用者自行承担。':
-      'Author of this program: Yuan Haiming. This is free software, provided as is; '
+  '本软件作者：BrightOcean。本软件是免费软件，按现状提供，使用中造成的任何损失由使用者自行承担。':
+      'Author of this program: BrightOcean. This is free software, provided as is; '
           'any loss caused by its use is borne by the user.',
   '元数据的读写由 ExifTool 完成，ExifTool 由 Phil Harvey 开发。':
       'The metadata is read and written by ExifTool, by Phil Harvey.',
