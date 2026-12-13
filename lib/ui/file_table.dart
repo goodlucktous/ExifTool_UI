@@ -126,10 +126,11 @@ class _FileTableState extends State<FileTable> {
 
   bool get _extend => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
 
-  /// Click: the only selected file, at once. Ctrl+click: add or remove.
-  /// Shift+click: everything from the last file that was clicked to this
-  /// one. A second click on the same file in quick succession shows it in
-  /// the preview.
+  /// Click: when nothing is checked, the only selected file, at once. When
+  /// files are already checked, only the file the right-hand panels show
+  /// changes; the checks stay. Ctrl+click: add or remove. Shift+click:
+  /// everything from the last file that was clicked to this one. A second
+  /// click on the same file in quick succession shows it in the preview.
   ///
   /// The double-click is recognised here rather than with `onDoubleTap`:
   /// that would hold every single click back until it is clear that no
@@ -144,6 +145,10 @@ class _FileTableState extends State<FileTable> {
       widget.onActivate?.call(entry);
     } else if (HardwareKeyboard.instance.isShiftPressed) {
       widget.model.selectRange(entry, add: _extend);
+    } else if (!_extend && widget.model.selectedCount > 0) {
+      // Keep the checks of the files that were ticked before: the click only
+      // moves the mark of the file that the right-hand panels show.
+      widget.model.show(entry);
     } else {
       widget.model.toggle(entry, extend: _extend);
     }
