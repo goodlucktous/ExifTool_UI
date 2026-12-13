@@ -250,6 +250,63 @@ void main() {
       expect(plan.expected['a.jpg']!['DateTimeOriginal'], '2024:01:15 10:00:00');
       expect(plan.expected['b.jpg']!['DateTimeOriginal'], '2024:01:15 09:59:55');
     });
+
+    test('writes the file dates of every file as well', () {
+      final plan = sequenceDates(
+        [entry('a.jpg'), entry('b.jpg')],
+        DateTime(2024, 1, 15, 10),
+        const Duration(seconds: 10),
+        write: keep,
+        setFileModifyTime: true,
+        setFileCreateTime: true,
+        canSetCreationTime: true,
+      );
+      expectArgs(plan, [
+        '-AllDates=2024:01:15 10:00:00', '-FileModifyDate=2024:01:15 10:00:00', '-FileCreateDate=2024:01:15 10:00:00',
+        'a.jpg', '-execute',
+        '-AllDates=2024:01:15 10:00:10', '-FileModifyDate=2024:01:15 10:00:10', '-FileCreateDate=2024:01:15 10:00:10',
+        'b.jpg', '-execute',
+      ]);
+      expect(plan.expected['b.jpg'], {
+        'DateTimeOriginal': '2024:01:15 10:00:10',
+        'CreateDate': '2024:01:15 10:00:10',
+        'ModifyDate': '2024:01:15 10:00:10',
+        'FileModifyDate': '2024:01:15 10:00:10',
+        'FileCreateDate': '2024:01:15 10:00:10',
+      });
+      expect(plan.fileTimesChanged, isTrue);
+      expect(plan.changes.map((row) => row.field), containsAll(['文件修改时间', '文件创建时间']));
+    });
+
+    test('leaves out the file creation date where it cannot be set', () {
+      final plan = sequenceDates(
+        [entry('a.jpg')],
+        DateTime(2024),
+        const Duration(seconds: 10),
+        write: keep,
+        setFileModifyTime: true,
+        setFileCreateTime: true,
+        canSetCreationTime: false,
+      );
+      expect(argsOf(plan), contains('-FileModifyDate=2024:01:01 00:00:00'));
+      expect(argsOf(plan).any((arg) => arg.startsWith('-FileCreateDate')), isFalse);
+      expect(plan.expected['a.jpg']!.containsKey('FileCreateDate'), isFalse);
+      expect(plan.changes.where((row) => row.field == '文件创建时间').single.problem, isTrue);
+    });
+
+    test('writes only the file dates when every EXIF tag is deselected', () {
+      final plan = sequenceDates(
+        [entry('a.jpg')],
+        DateTime(2024),
+        Duration.zero,
+        write: keep,
+        dateTags: const DateTags(dateOriginal: false, createDate: false, modifyDate: false),
+        setFileModifyTime: true,
+        canSetCreationTime: true,
+      );
+      expectArgs(plan, ['-FileModifyDate=2024:01:01 00:00:00', 'a.jpg', '-execute']);
+      expect(plan.expected['a.jpg'], {'FileModifyDate': '2024:01:01 00:00:00'});
+    });
   });
 
   group('datesFromFileNames', () {

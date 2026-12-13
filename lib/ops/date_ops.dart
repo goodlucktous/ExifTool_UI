@@ -369,13 +369,22 @@ OpPlan shiftDates(
 
 /// Gives the files consecutive times: the first one [start], every next one
 /// [step] later (notes, command 6, where the step is 10 seconds).
+///
+/// [setFileModifyTime] and [setFileCreateTime] also move the file system
+/// dates, so a renamed or sorted batch keeps a coherent timeline. The
+/// creation time is skipped where the system cannot set it.
 OpPlan sequenceDates(
   List<FileEntry> files,
   DateTime start,
   Duration step, {
   required WriteOptions write,
   DateTags dateTags = DateTags.all,
+  bool setFileModifyTime = false,
+  bool setFileCreateTime = false,
+  bool? canSetCreationTime,
 }) {
+  final allowCreationTime = canSetCreationTime ?? WriteOptions.canSetCreationTime;
+  final writeCreationTime = setFileCreateTime && allowCreationTime;
   final items = <({String path, List<String> assignments})>[];
   final expected = <String, Map<String, Object?>>{};
   final changes = <ChangeRow>[];
@@ -383,6 +392,7 @@ OpPlan sequenceDates(
   for (final file in files) {
     final value = start.add(step * index);
     final formatted = formatExifDate(value);
+    final shown = formatDisplayDate(value);
     if (!isWritableExifYear(value.year)) {
       changes.add(ChangeRow(
         file: file.path,
@@ -394,18 +404,44 @@ OpPlan sequenceDates(
       index++;
       continue;
     }
-    items.add((path: file.path, assignments: dateTags.assignments(formatted)));
+    items.add((
+      path: file.path,
+      assignments: [
+        ...dateTags.assignments(formatted),
+        if (setFileModifyTime) '-FileModifyDate=$formatted',
+        if (writeCreationTime) '-FileCreateDate=$formatted',
+      ],
+    ));
     final after = <String, Object?>{};
     for (final name in dateTags.names) {
       after[name] = formatted;
     }
+    if (setFileModifyTime) after['FileModifyDate'] = formatted;
+    if (writeCreationTime) after['FileCreateDate'] = formatted;
     expected[file.path] = after;
     changes.add(ChangeRow(
       file: file.path,
       field: tr('日期（第 {n} 个）', {'n': index + 1}),
       before: _show(file.shootingDate),
-      after: formatDisplayDate(value),
+      after: shown,
     ));
+    if (setFileModifyTime) {
+      changes.add(ChangeRow(
+        file: file.path,
+        field: dateLabel('FileModifyDate'),
+        before: _show(file.fileModifyDate),
+        after: shown,
+      ));
+    }
+    if (setFileCreateTime) {
+      changes.add(ChangeRow(
+        file: file.path,
+        field: dateLabel('FileCreateDate'),
+        before: _show(file.fileCreateDate),
+        after: writeCreationTime ? shown : tr('跳过：当前系统不能设置文件创建时间'),
+        problem: !writeCreationTime,
+      ));
+    }
     index++;
   }
   final paths = items.map((item) => item.path).toList();
@@ -430,6 +466,7 @@ OpPlan sequenceDates(
     targets: paths,
     changes: changes,
     expected: expected,
+    fileTimesChanged: setFileModifyTime || writeCreationTime,
   );
 }
 

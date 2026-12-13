@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
+import '../../core/settings_store.dart' show Settings;
 import '../../i18n/i18n.dart';
 import '../../ops/plan.dart';
 import '../../ops/rename_op.dart';
@@ -72,6 +74,14 @@ class _RenameSectionState extends State<RenameSection> {
     if (folder != null && mounted) setState(() => _target.text = folder);
   }
 
+  /// The command the current source, format and folder stand for.
+  String get _command {
+    final format = _format.text.trim().isEmpty ? Settings.defaultRenameFormat : _format.text.trim();
+    final folder = _target.text.trim();
+    final pattern = folder.isEmpty ? format : '${p.normalize(folder)}${p.separator}$format';
+    return 'exiftool "-FileName<$_source" -d "$pattern" *.jpg -overwrite_original';
+  }
+
   @override
   Widget build(BuildContext context) {
     final model = widget.model;
@@ -79,7 +89,7 @@ class _RenameSectionState extends State<RenameSection> {
     return ActionPage(children: [
       SectionCard(
         title: tr('按日期重命名'),
-        command: 'exiftool "-FileName<DateTimeOriginal" -d "IMG_%Y%m%d_%H%M%S%%-c.%%e" *.jpg -overwrite_original',
+        command: _command,
         icon: Icons.drive_file_rename_outline,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,6 +119,7 @@ class _RenameSectionState extends State<RenameSection> {
                     child: TextField(
                       controller: _format,
                       style: commandStyle,
+                      onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(hintText: 'IMG_%Y%m%d_%H%M%S%%-c.%%e', isDense: true),
                     ),
                   ),
@@ -149,6 +160,7 @@ class _RenameSectionState extends State<RenameSection> {
                   Expanded(
                     child: TextField(
                       controller: _target,
+                      onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(hintText: tr('留空：原地改名'), isDense: true),
                     ),
                   ),

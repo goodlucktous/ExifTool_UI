@@ -41,24 +41,11 @@ enum _Mode {
         _Mode.fromName => tr('文件名里有日期时（如 IMG_20240115_103000.jpg），把它写进日期标签。'),
       };
 
-  /// The command it stands for, with the example values from the notes.
-  String get command => switch (this) {
-        _Mode.set => r'exiftool "-AllDates=2024:01:15 10:30:00" *.jpg -overwrite_original',
-        _Mode.syncTimes =>
-          'exiftool "-FileCreateDate<DateTimeOriginal" "-FileModifyDate<DateTimeOriginal" *.jpg -overwrite_original',
-        _Mode.setWithTimes =>
-          'exiftool "-AllDates=2024:01:15 10:30:00" "-FileCreateDate=2024:01:15 10:30:00" "-FileModifyDate=…" *.jpg',
-        _Mode.shift => 'exiftool "-AllDates+=1:2:0 0:0:0" *.jpg',
-        _Mode.sequence => r'exiftool "-DateTimeOriginal+<0:0:${filesequence;$_*=10}" *.jpg',
-        _Mode.fromFileTime => 'exiftool "-AllDates<FileModifyDate" *.jpg',
-        _Mode.fromName => 'exiftool "-AllDates<Filename" *.jpg',
-      };
-
   /// Whether the operation writes the file system dates, which must not be
   /// restored afterwards by the "keep the modification time" option.
   bool get touchesFileTimes => this == syncTimes || this == setWithTimes;
 
-  /// Whether the three date tags can be chosen for it.
+  /// Whether the date tags can be chosen for it.
   bool get choosesTags => this == set || this == shift || this == sequence || this == fromName;
 }
 
@@ -77,6 +64,8 @@ class _DateSectionState extends State<DateSection> {
   var _original = true;
   var _create = true;
   var _modify = true;
+  var _fileCreate = true;
+  var _fileModify = true;
   var _timeZone = false;
   var _backwards = false;
   var _order = 0;
@@ -119,13 +108,85 @@ class _DateSectionState extends State<DateSection> {
         _ => files,
       };
 
+  /// The date typed, or the example value when the field is still empty.
+  String _dateText() {
+    final text = _date.text.trim();
+    return text.isEmpty ? '2024:01:15 10:30:00' : text.replaceAll('-', ':');
+  }
+
+  String _numberText(TextEditingController controller) {
+    final text = controller.text.trim();
+    return text.isEmpty ? '0' : text;
+  }
+
+  String _shiftText() =>
+      '${_numberText(_years)}:${_numberText(_months)}:${_numberText(_days)} '
+      '${_numberText(_hours)}:${_numberText(_minutes)}:${_numberText(_seconds)}';
+
+  /// The selected EXIF tags, or `AllDates` for all three.
+  List<String> _dateAssignments(String suffix) {
+    final names = [
+      if (_original) 'DateTimeOriginal',
+      if (_create) 'CreateDate',
+      if (_modify) 'ModifyDate',
+    ];
+    if (names.length == 3) return ['-AllDates$suffix'];
+    return [for (final name in names.isEmpty ? ['DateTimeOriginal'] : names) '-$name$suffix'];
+  }
+
+  String _quoted(List<String> assignments) => assignments.map((assignment) => '"$assignment"').join(' ');
+
+  /// The command the current choices stand for, shown as an example.
+  String _command(_Mode mode) {
+    final stamp = _dateText();
+    switch (mode) {
+      case _Mode.set:
+        return 'exiftool ${_quoted([
+              ..._dateAssignments('=$stamp'),
+              if (_timeZone) ...[
+                if (_original) '-OffsetTimeOriginal=+08:00',
+                if (_create) '-OffsetTimeDigitized=+08:00',
+                if (_modify) '-OffsetTime=+08:00',
+              ],
+            ])} *.jpg -overwrite_original';
+      case _Mode.setWithTimes:
+        return 'exiftool ${_quoted([
+              ..._dateAssignments('=$stamp'),
+              '-FileCreateDate=$stamp',
+              '-FileModifyDate=$stamp',
+            ])} *.jpg -overwrite_original';
+      case _Mode.syncTimes:
+        return 'exiftool "-FileCreateDate<$_source" "-FileModifyDate<$_source" *.jpg -overwrite_original';
+      case _Mode.shift:
+        final sign = _backwards ? '-=' : '+=';
+        return 'exiftool ${_quoted(_dateAssignments('$sign${_shiftText()}'))} *.jpg';
+      case _Mode.sequence:
+        final step = int.tryParse(_step.text.trim()) ?? 10;
+        final expression = r'${filesequence;$_*=' '$step}';
+        return 'exiftool ${_quoted([
+              ..._dateAssignments('+<0:0:$expression'),
+              if (_fileCreate) '-FileCreateDate+<0:0:$expression',
+              if (_fileModify) '-FileModifyDate+<0:0:$expression',
+            ])} *.jpg';
+      case _Mode.fromFileTime:
+        return 'exiftool ${_quoted(_dateAssignments('<FileModifyDate'))} *.jpg';
+      case _Mode.fromName:
+        return 'exiftool ${_quoted(_dateAssignments('<Filename'))} *.jpg';
+    }
+  }
+
   Future<OpPlan?> _plan() async {
     final model = widget.model;
     final files = model.selectedEntries;
     if (files.isEmpty) throw ArgumentError(tr('请先在列表里选择文件'));
     final tags = DateTags(dateOriginal: _original, createDate: _create, modifyDate: _modify);
-    if (_mode.choosesTags && tags.isNone) throw ArgumentError(tr('至少选一个要写入的日期'));
-    final write = model.writeOptions(touchesFileTimes: _mode.touchesFileTimes);
+    final sequenceWritesFileTimes = _mode == _Mode.sequence && (_fileCreate || _fileModify);
+    if (_mode.choosesTags && tags.isNone && !sequenceWritesFileTimes) {
+      throw ArgumentError(tr('至少选一个要写入的日期'));
+    }
+    final write = model.writeOptions(
+      touchesFileTimes: _mode.touchesFileTimes || sequenceWritesFileTimes,
+    );
     switch (_mode) {
       case _Mode.set:
       case _Mode.setWithTimes:
@@ -160,7 +221,15 @@ class _DateSectionState extends State<DateSection> {
         if (start == null) throw ArgumentError(tr('起始时间认不出来，请写成 2024-01-15 10:30:00 这样的形式'));
         final step = int.tryParse(_step.text.trim());
         if (step == null) throw ArgumentError(tr('递增的秒数要填一个整数，可以是负数'));
-        return sequenceDates(_ordered(files), start, Duration(seconds: step), write: write, dateTags: tags);
+        return sequenceDates(
+          _ordered(files),
+          start,
+          Duration(seconds: step),
+          write: write,
+          dateTags: tags,
+          setFileModifyTime: _fileModify,
+          setFileCreateTime: _fileCreate,
+        );
       case _Mode.fromFileTime:
         return copyFileTimeToExif(files, write: write);
       case _Mode.fromName:
@@ -197,7 +266,12 @@ class _DateSectionState extends State<DateSection> {
             const SizedBox(height: 6),
             Hint(mode.detail),
             const SizedBox(height: 4),
-            Text(mode.command, style: commandStyle),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                _date, _start, _step, _years, _months, _days, _hours, _minutes, _seconds,
+              ]),
+              builder: (context, _) => Text(_command(mode), style: commandStyle),
+            ),
           ],
         ),
       ),
@@ -350,7 +424,8 @@ class _DateSectionState extends State<DateSection> {
           ],
       };
 
-  /// Which of the three date tags are written.
+  /// Which of the date tags are written, with the file system dates for the
+  /// operations that can move them one file at a time.
   Widget _tagChoices(ThemeData theme) => Wrap(
         spacing: 14,
         runSpacing: 4,
@@ -363,6 +438,10 @@ class _DateSectionState extends State<DateSection> {
           _check(dateLabel('DateTimeOriginal'), _original, (value) => _original = value),
           _check(dateLabel('CreateDate'), _create, (value) => _create = value),
           _check(dateLabel('ModifyDate'), _modify, (value) => _modify = value),
+          if (_mode == _Mode.sequence) ...[
+            _check(dateLabel('FileCreateDate'), _fileCreate, (value) => _fileCreate = value),
+            _check(dateLabel('FileModifyDate'), _fileModify, (value) => _fileModify = value),
+          ],
         ],
       );
 
