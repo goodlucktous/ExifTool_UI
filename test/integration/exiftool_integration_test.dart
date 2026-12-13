@@ -170,6 +170,36 @@ void main() {
       expect(lastWrite.day, 1);
       expect(lastWrite.hour, 12);
     });
+
+    test('a broken thumbnail is removed instead of failing the write', () async {
+      final thumbnail = box.image('thumb.jpg');
+      Future<void> addThumbnail(String path) => exiftool!.run(
+        ExifCommand(
+          title: 'thumbnail',
+          args: ['-overwrite_original', '-ThumbnailImage<=$thumbnail', path],
+          display: const [],
+        ),
+      );
+      final broken = box.image('broken.jpg');
+      final healthy = box.image('healthy.jpg');
+      await addThumbnail(broken);
+      await addThumbnail(healthy);
+      _breakThumbnail(broken);
+
+      final outcome = await runner.run(
+        setDates(await entriesOf([broken, healthy]), DateTime(2024, 1, 15, 10, 30), write: overwrite),
+      );
+
+      expect(outcome.error, isNull, reason: outcome.summary);
+      final byName = {for (final item in outcome.outcomes) p.basename(item.path): item};
+      expect(byName['broken.jpg']!.status, OutcomeStatus.warning);
+      expect(byName['broken.jpg']!.detail, contains('缩略图'));
+      expect(byName['healthy.jpg']!.status, OutcomeStatus.ok);
+      final brokenTags = await tagsOf(broken);
+      expect(tagValue(brokenTags, 'DateTimeOriginal'), '2024:01:15 10:30:00');
+      expect(tagValue(brokenTags, 'ThumbnailLength'), isNull);
+      expect(tagValue(await tagsOf(healthy), 'ThumbnailLength'), isNotNull);
+    });
   });
 
   group('notes, command 2: file time follows the shooting time', () {
@@ -712,4 +742,42 @@ void main() {
       expect(text.stdout, contains('Date/Time Original'));
     });
   });
+}
+
+/// Moves the IFD1 thumbnail offset past the end of the file: the damage
+/// ExifTool reports as "Error reading ThumbnailImage data in IFD1".
+void _breakThumbnail(String path) {
+  final bytes = File(path).readAsBytesSync();
+  var exif = -1;
+  for (var index = 0; index + 6 <= bytes.length; index++) {
+    if (bytes[index] == 0x45 &&
+        bytes[index + 1] == 0x78 &&
+        bytes[index + 2] == 0x69 &&
+        bytes[index + 3] == 0x66 &&
+        bytes[index + 4] == 0 &&
+        bytes[index + 5] == 0) {
+      exif = index;
+      break;
+    }
+  }
+  expect(exif, isNot(-1), reason: 'the JPEG has an APP1 EXIF segment');
+  final tiff = exif + 6;
+  final little = bytes[tiff] == 0x49;
+  int u16(int at) =>
+      little ? bytes[at] | (bytes[at + 1] << 8) : (bytes[at] << 8) | bytes[at + 1];
+  int u32(int at) => little
+      ? bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)
+      : (bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3];
+  final ifd0 = tiff + u32(tiff + 4);
+  final ifd1 = tiff + u32(ifd0 + 2 + 12 * u16(ifd0));
+  const beyond = 999999;
+  for (var index = 0; index < u16(ifd1); index++) {
+    final entry = ifd1 + 2 + 12 * index;
+    if (u16(entry) != 0x0201) continue; // ThumbnailOffset
+    final value = little
+        ? [beyond & 0xFF, (beyond >> 8) & 0xFF, (beyond >> 16) & 0xFF, (beyond >> 24) & 0xFF]
+        : [(beyond >> 24) & 0xFF, (beyond >> 16) & 0xFF, (beyond >> 8) & 0xFF, beyond & 0xFF];
+    bytes.setRange(entry + 8, entry + 12, value);
+  }
+  File(path).writeAsBytesSync(bytes);
 }

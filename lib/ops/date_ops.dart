@@ -61,8 +61,9 @@ String _show(DateTime? value) => value == null ? tr('（无）') : formatDisplay
 /// with the last value). Files with the same assignments share a segment.
 List<String> _segments(
   List<({String path, List<String> assignments})> items,
-  WriteOptions write,
-) {
+  WriteOptions write, {
+  List<String> extraFlags = const [],
+}) {
   final pathsByAssignment = <String, List<String>>{};
   for (final item in items) {
     pathsByAssignment
@@ -73,11 +74,33 @@ List<String> _segments(
   for (final entry in pathsByAssignment.entries) {
     args
       ..addAll(write.flags)
+      ..addAll(extraFlags)
       ..addAll(entry.key.split('\n'))
       ..addAll(entry.value)
       ..add('-execute');
   }
   return args;
+}
+
+/// The same write again, without the embedded thumbnail that ExifTool could
+/// not read (see [OperationRunner]). The thumbnail is unusable in such a
+/// file anyway.
+ExifCommand _retryWithoutThumbnail(
+  WriteOptions write,
+  Iterable<String> paths,
+  List<String> assignments,
+) {
+  final all = paths.toList();
+  return ExifCommand(
+    title: tr('移除损坏的缩略图后重试'),
+    args: [...write.flags, '-ThumbnailImage=', ...assignments, ...all],
+    display: [
+      ...write.flags,
+      '-ThumbnailImage=',
+      ...assignments,
+      summarizeFiles(all),
+    ],
+  );
 }
 
 /// Writes one date/time to every selected file (notes, commands 1 and 3).
@@ -152,6 +175,7 @@ OpPlan setDates(
   return OpPlan(
     title: tr('设置日期时间'),
     commands: [ExifCommand(title: tr('设置日期时间'), args: args, display: display)],
+    repair: (paths) => [_retryWithoutThumbnail(write, paths, assignments)],
     files: all.map((file) => file.path).toList(),
     changes: changes,
     expected: expected,
@@ -226,6 +250,7 @@ OpPlan syncFileTimesFromExif(
         display: [...write.flags, ...assignments, summarizeFiles(targets.map((f) => f.path).toList())],
       ),
     ],
+    repair: (paths) => [_retryWithoutThumbnail(write, paths, assignments)],
     files: [for (final file in files) file.path],
     targets: targets.map((file) => file.path).toList(),
     changes: changes,
@@ -272,6 +297,7 @@ OpPlan copyFileTimeToExif(Iterable<FileEntry> files, {required WriteOptions writ
         display: [...write.flags, ...dateTags.copyAssignments('FileModifyDate'), summarizeFiles(targets.map((f) => f.path).toList())],
       ),
     ],
+    repair: (paths) => [_retryWithoutThumbnail(write, paths, dateTags.copyAssignments('FileModifyDate'))],
     files: [for (final file in files) file.path],
     targets: targets.map((file) => file.path).toList(),
     changes: changes,
@@ -356,6 +382,22 @@ OpPlan shiftDates(
         display: display,
       ),
     ],
+    repair: (paths) {
+      final wanted = paths.toSet();
+      final retry = [for (final item in items) if (wanted.contains(item.path)) item];
+      return [
+        ExifCommand(
+          title: tr('移除损坏的缩略图后重试'),
+          args: _segments(retry, write, extraFlags: const ['-ThumbnailImage=']),
+          display: [
+            ...write.flags,
+            '-ThumbnailImage=',
+            shift.assignment(dateTags.isAll ? 'AllDates' : dateTags.names.join('/')),
+            summarizeFiles(retry.map((item) => item.path).toList()),
+          ],
+        ),
+      ];
+    },
     files: reported,
     targets: items.map((item) => item.path).toList(),
     changes: changes,
@@ -462,6 +504,26 @@ OpPlan sequenceDates(
         ],
       ),
     ],
+    repair: (retryPaths) {
+      final wanted = retryPaths.toSet();
+      final retry = [for (final item in items) if (wanted.contains(item.path)) item];
+      return [
+        ExifCommand(
+          title: tr('移除损坏的缩略图后重试'),
+          args: _segments(retry, write, extraFlags: const ['-ThumbnailImage=']),
+          display: [
+            ...write.flags,
+            '-ThumbnailImage=',
+            tr('-{tags}=…（第 1 个为 {start}，每个递增 {step} 秒）', {
+              'tags': dateTags.isAll ? 'AllDates' : dateTags.names.join('/'),
+              'start': formatExifDate(start),
+              'step': step.inSeconds,
+            }),
+            summarizeFiles(retry.map((item) => item.path).toList()),
+          ],
+        ),
+      ];
+    },
     files: files.map((file) => file.path).toList(),
     targets: paths,
     changes: changes,
@@ -551,6 +613,24 @@ OpPlan datesFromFileNames(
         ],
       ),
     ],
+    repair: (retryPaths) {
+      final wanted = retryPaths.toSet();
+      final retry = [for (final item in items) if (wanted.contains(item.path)) item];
+      return [
+        ExifCommand(
+          title: tr('移除损坏的缩略图后重试'),
+          args: _segments(retry, write, extraFlags: const ['-ThumbnailImage=']),
+          display: [
+            ...write.flags,
+            '-ThumbnailImage=',
+            tr('-{tags}=…（每个文件的日期各不相同）', {
+              'tags': dateTags.isAll ? 'AllDates' : dateTags.names.join('/'),
+            }),
+            summarizeFiles(retry.map((item) => item.path).toList()),
+          ],
+        ),
+      ];
+    },
     files: reported,
     targets: items.map((item) => item.path).toList(),
     changes: changes,

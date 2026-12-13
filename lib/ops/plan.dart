@@ -40,6 +40,7 @@ class OpPlan {
     this.expectBackupsGone = false,
     this.extracted,
     this.cleanup,
+    this.repair,
   }) : targets = targets?.toList() ?? List.of(files);
 
   final String title;
@@ -79,6 +80,12 @@ class OpPlan {
 
   /// Removes helper files once the plan has run.
   final void Function()? cleanup;
+
+  /// The commands to run for the files that ExifTool refused to write because
+  /// their embedded thumbnail cannot be read ("Error reading ThumbnailImage
+  /// data in IFD1"). Such a thumbnail is broken anyway; the commands leave it
+  /// out and do the same write again.
+  final List<ExifCommand> Function(Iterable<String> paths)? repair;
 
   bool get hasWork => commands.isNotEmpty && targets.isNotEmpty;
 

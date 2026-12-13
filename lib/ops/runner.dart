@@ -138,6 +138,10 @@ class OperationRunner {
   final ExifTool exiftool;
   final FileService service;
 
+  /// What ExifTool says when the thumbnail stored in the EXIF block cannot be
+  /// read. Such a file cannot be written at all until the thumbnail is gone.
+  static const _thumbnailError = 'Error reading ThumbnailImage data in IFD1';
+
   Future<OpOutcome> run(
     OpPlan plan, {
     void Function(String stage)? onStage,
@@ -145,6 +149,7 @@ class OperationRunner {
   }) async {
     final known = {for (final path in plan.files) path, ...plan.renamedTo.values};
     final outputs = <ExifOutput>[];
+    final repaired = <String>{};
     final startedBefore = DateTime.now().subtract(const Duration(seconds: 1));
     try {
       for (final command in plan.commands) {
@@ -156,17 +161,80 @@ class OperationRunner {
         // going on with the next command.
         if (output.startFailed || output.timedOut) break;
       }
+      await _repairBrokenThumbnails(
+        plan,
+        outputs,
+        known: known,
+        repaired: repaired,
+        onStage: onStage,
+        onLog: onLog,
+      );
     } finally {
       plan.cleanup?.call();
     }
-    return _assess(plan, outputs, startedBefore);
+    return _assess(plan, outputs, startedBefore, repaired: repaired);
+  }
+
+  /// Writes the files again without the embedded thumbnail when ExifTool
+  /// refused to write them because that thumbnail cannot be read.
+  ///
+  /// The thumbnail is unusable in such a file anyway, so removing it is what
+  /// makes the operation possible. Only the files that really failed are
+  /// written again; the files ExifTool handled fine keep their thumbnails.
+  Future<void> _repairBrokenThumbnails(
+    OpPlan plan,
+    List<ExifOutput> outputs, {
+    required Set<String> known,
+    required Set<String> repaired,
+    void Function(String stage)? onStage,
+    void Function(LogEntry entry)? onLog,
+  }) async {
+    final repair = plan.repair;
+    if (repair == null) return;
+    final broken = <String>{};
+    for (final output in outputs) {
+      for (final message in output.messages) {
+        final path = message.path;
+        if (message.isError && path != null && message.text.contains(_thumbnailError)) {
+          broken.add(pathKey(path));
+        }
+      }
+    }
+    if (broken.isEmpty) return;
+    final paths = [for (final path in plan.targets) if (broken.contains(pathKey(path))) path];
+    if (paths.isEmpty) return;
+    // The first try did not fail because of the operation: the errors about
+    // the thumbnail are replaced by the outcome of the second try.
+    for (final output in outputs) {
+      output.messages.removeWhere((message) {
+        final path = message.path;
+        return message.isError &&
+            path != null &&
+            broken.contains(pathKey(path)) &&
+            message.text.contains(_thumbnailError);
+      });
+      output.byPath.removeWhere((key, messages) {
+        if (!broken.contains(key)) return false;
+        messages.removeWhere((message) => message.text.contains(_thumbnailError));
+        return messages.isEmpty;
+      });
+    }
+    for (final command in repair(paths)) {
+      onStage?.call(command.title);
+      final output = await exiftool.run(command, knownPaths: known);
+      outputs.add(output);
+      onLog?.call(logEntryFor(exiftool, command, output));
+      if (output.startFailed || output.timedOut) break;
+    }
+    repaired.addAll(paths.map(pathKey));
   }
 
   Future<OpOutcome> _assess(
     OpPlan plan,
     List<ExifOutput> outputs,
-    DateTime startedBefore,
-  ) async {
+    DateTime startedBefore, {
+    Set<String> repaired = const {},
+  }) async {
     final status = <String, OutcomeStatus>{
       for (final path in plan.reportedFiles) pathKey(path): OutcomeStatus.ok,
     };
@@ -214,6 +282,14 @@ class OperationRunner {
         } else if (!message.text.startsWith('No writable tags set')) {
           set(path, OutcomeStatus.warning, message.text);
         }
+      }
+    }
+
+    // These files were written only after the broken thumbnail was removed:
+    // the operation is done, but the user should know the thumbnail is gone.
+    for (final path in plan.targets) {
+      if (repaired.contains(pathKey(path))) {
+        set(path, OutcomeStatus.warning, tr('内嵌缩略图已损坏，无法读取，已移除后写入'));
       }
     }
 

@@ -80,6 +80,7 @@ const Map<String, String> english = {
   '跳过：文件名里没有可识别的日期': 'Skipped: no recognizable date in the file name',
   '日期取自文件名': 'Date from the file name',
   '-{tags}=…（每个文件的日期各不相同）': '-{tags}=… (a different date per file)',
+  '移除损坏的缩略图后重试': 'Retry after removing the broken thumbnail',
   // ops/export_op.dart
   'CSV 表格（可用 Excel 打开）': 'CSV table (opens in Excel)',
   '分组的文本': 'Grouped text',
@@ -136,6 +137,8 @@ const Map<String, String> english = {
   // ops/runner.dart
   '完成': 'done',
   '完成，有警告': 'done with warnings',
+  '内嵌缩略图已损坏，无法读取，已移除后写入':
+      'The embedded thumbnail was broken and could not be read; it was removed and the file was written',
   '未生效': 'not applied',
   '失败': 'failed',
   '没有可提取的图片': 'no image to extract',
