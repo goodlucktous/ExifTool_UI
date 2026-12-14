@@ -524,6 +524,39 @@ void main() {
       expect(File(p.join(target, '2024-05-01.jpg')).existsSync(), isTrue);
       expect(File(file).existsSync(), isFalse);
     });
+
+    test('numbering goes on over files that are not selected', () async {
+      final files = box.images(['a.jpg', 'gap1.jpg', 'b.jpg', 'gap2.jpg', 'c.jpg']);
+      await runner.run(sequenceDates(await entriesOf(files), DateTime(2024, 1, 15, 10, 30, 15), Duration.zero, write: overwrite));
+      final selected = [files[0], files[2], files[4]];
+      final preview = await previewRename(
+        exiftool!,
+        RenameRequest(files: selected, sourceTag: 'DateTimeOriginal', format: '%Y%m%d_%H%M%S%%-c.%%e'),
+      );
+      expect(preview.plan.renamedTo[files[0]], box.path('20240115_103015.jpg'));
+      expect(preview.plan.renamedTo[files[2]], box.path('20240115_103015-1.jpg'));
+      expect(preview.plan.renamedTo[files[4]], box.path('20240115_103015-2.jpg'));
+      final outcome = await runner.run(preview.plan);
+      await expectOk(outcome, 3);
+      expect(File(box.path('20240115_103015-2.jpg')).existsSync(), isTrue);
+    });
+
+    test('numbering goes on across folders', () async {
+      final a = box.image('sub1/a.jpg');
+      final b = box.image('sub2/b.jpg');
+      final c = box.image('sub3/c.jpg');
+      await runner.run(setDates(await entriesOf([a, b, c]), DateTime(2024, 1, 15, 10, 30, 15), write: overwrite));
+      final preview = await previewRename(
+        exiftool!,
+        RenameRequest(files: [a, b, c], sourceTag: 'DateTimeOriginal', format: '%Y%m%d_%H%M%S%%-c.%%e'),
+      );
+      expect(preview.plan.renamedTo[a], p.join(box.root.path, 'sub1', '20240115_103015.jpg'));
+      expect(preview.plan.renamedTo[b], p.join(box.root.path, 'sub2', '20240115_103015-1.jpg'));
+      expect(preview.plan.renamedTo[c], p.join(box.root.path, 'sub3', '20240115_103015-2.jpg'));
+      final outcome = await runner.run(preview.plan);
+      await expectOk(outcome, 3);
+      expect(File(p.join(box.root.path, 'sub3', '20240115_103015-2.jpg')).existsSync(), isTrue);
+    });
   });
 
   group('tags', () {
