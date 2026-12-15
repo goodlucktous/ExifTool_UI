@@ -7,7 +7,7 @@ import '../ops/runner.dart';
 import 'common.dart';
 
 /// The version shown in "About". Keep it in step with pubspec.yaml.
-const appVersion = '0.4.0';
+const appVersion = '0.5.0';
 
 /// How ExifTool command lines are shown.
 const commandStyle = TextStyle(
@@ -406,7 +406,10 @@ Future<void> showHelp(BuildContext context) => showDialog<void>(
               child: SelectableText(
                 tr('1. 打开一个文件夹，或把文件拖进窗口。\n'
                     '2. 用筛选框缩小范围（支持 * 和 ?，例如 IMG_*.jpg），点表头排序。\n'
-                    '3. 选文件：单击选中一个，Ctrl+点击加减，Shift+点击选一段，Ctrl+A 全选。\n'
+                    '3. 选文件：单击选中一个，Ctrl+点击加减，Shift+点击选一段，Ctrl+A 全选；'
+                    '上下箭头逐个切换当前文件，左右箭头滚动列；按 Enter 或空格切换当前文件的选中状态。\n'
+                    '   列表里的文字可以拖选，右键“复制”复制选中的内容；没有拖选时，'
+                    '复制右键所在单元格的整条信息（文件名、时间等）。\n'
                     '4. 在右侧“操作”里选一项，填好参数，点“预览变更”。\n'
                     '5. 看清楚每个文件会从什么变成什么，再点“执行”。\n\n'
                     '写入方式在工具栏上：默认每次写入都留一份 <文件名>_original 备份，'

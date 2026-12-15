@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -55,6 +57,19 @@ class _Column {
 
 String? _date(DateTime? value) => value == null ? null : formatDisplayDate(value);
 
+/// The cell a right-click landed on: without a dragged selection, "复制"
+/// copies its whole text, so a name that is cut short by the column still
+/// arrives complete.
+class _Field {
+  const _Field(this.text, this.pointer);
+
+  final String? text;
+
+  /// The pointer of the right-click that picked this cell: a right-click
+  /// somewhere else carries another pointer, so it can be told apart.
+  final int pointer;
+}
+
 // The columns that take the room that is left have the width 0.
 List<_Column> _columns() => [
   _Column(tr('文件名'), 0, (entry) => entry.name, sort: SortColumn.name, tooltip: (entry) => entry.path),
@@ -104,15 +119,26 @@ List<_Column> _columns() => [
 class _FileTableState extends State<FileTable> {
   final _vertical = ScrollController();
   final _horizontal = ScrollController();
+  final _focus = FocusNode(debugLabel: 'file list');
   var _dragging = false;
 
   /// The last click, for telling a double-click from two single ones.
   DateTime? _lastClick;
   String? _lastClicked;
 
+  /// The cell of the last right-click.
+  _Field? _contextField;
+
+  /// The text a drag has selected. Empty when nothing was dragged; a
+  /// right-click then copies the whole cell under the mouse instead.
+  String _selectedText = '';
+
   static const _rowHeight = 27.0;
   static const _headerHeight = 32.0;
   static const _checkWidth = 40.0;
+
+  /// How far the left and right arrows move the columns.
+  static const _sidewaysStep = 120.0;
 
   /// The room kept free at the left for the mark of the current file.
   static const _markWidth = 3.0;
@@ -121,6 +147,7 @@ class _FileTableState extends State<FileTable> {
   void dispose() {
     _vertical.dispose();
     _horizontal.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -136,6 +163,7 @@ class _FileTableState extends State<FileTable> {
   /// that would hold every single click back until it is clear that no
   /// second one follows, which feels like the list is not responding.
   void _click(FileEntry entry) {
+    _focus.requestFocus();
     final now = DateTime.now();
     final last = _lastClick;
     final twice = _lastClicked == entry.key && last != null && now.difference(last) < const Duration(milliseconds: 450);
@@ -150,6 +178,50 @@ class _FileTableState extends State<FileTable> {
     } else {
       widget.model.show(entry);
     }
+  }
+
+  /// Up and down move the mark through the list, one file at a time, and
+  /// keep it on screen. Left and right move the columns sideways: the list
+  /// has more columns than fit in the window.
+  void _moveCurrent(int delta) {
+    final visible = widget.model.visible;
+    if (visible.isEmpty) return;
+    final index = visible.indexWhere((entry) => entry.key == widget.model.current?.key);
+    final next = (index < 0 ? 0 : index + delta).clamp(0, visible.length - 1);
+    widget.model.show(visible[next]);
+    _reveal(next);
+  }
+
+  void _reveal(int index) {
+    if (!_vertical.hasClients) return;
+    final position = _vertical.position;
+    final top = index * _rowHeight;
+    final bottom = top + _rowHeight;
+    final viewTop = position.pixels;
+    final viewBottom = viewTop + position.viewportDimension;
+    if (top < viewTop) {
+      _vertical.jumpTo(math.max(position.minScrollExtent, top));
+    } else if (bottom > viewBottom) {
+      _vertical.jumpTo(math.min(position.maxScrollExtent, bottom - position.viewportDimension));
+    }
+  }
+
+  /// Enter, and the space bar, toggle the current file: the one the
+  /// arrows moved to. It is checked when unchecked, unchecked when
+  /// checked; the other files keep their state.
+  void _enterCurrent() {
+    final current = widget.model.current;
+    if (current != null) {
+      widget.model.toggle(current, extend: true);
+    }
+  }
+
+  void _scrollSideways(double delta) {
+    if (!_horizontal.hasClients) return;
+    final position = _horizontal.position;
+    _horizontal.jumpTo(
+      (position.pixels + delta).clamp(position.minScrollExtent, position.maxScrollExtent),
+    );
   }
 
   /// Widths of the two flexible columns, and of the whole table.
@@ -171,14 +243,66 @@ class _FileTableState extends State<FileTable> {
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): model.selectAll,
         const SingleActivator(LogicalKeyboardKey.escape): model.selectNone,
         const SingleActivator(LogicalKeyboardKey.insert, control: true): model.invertSelection,
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveCurrent(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveCurrent(1),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _scrollSideways(-_sidewaysStep),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _scrollSideways(_sidewaysStep),
+        const SingleActivator(LogicalKeyboardKey.enter): _enterCurrent,
+        const SingleActivator(LogicalKeyboardKey.space): _enterCurrent,
       },
-      child: Focus(
-        autofocus: true,
-        child: ListenableBuilder(
-          listenable: model,
-          builder: (context, _) => _dropZone(context, model.files.isEmpty ? _empty(context) : _table(context)),
+      child: Listener(
+        // A right-click that misses every cell must forget the cell of an
+        // earlier one. The cell of this click has already written itself down
+        // here, as it lies deeper in the tree.
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) {
+          if ((event.buttons & kSecondaryMouseButton) != 0 && _contextField?.pointer != event.pointer) {
+            _contextField = null;
+          }
+        },
+        child: SelectionArea(
+          // Dragging over the list selects its text, and the right-click menu
+          // copies what was selected, or the cell under the mouse.
+          onSelectionChanged: (content) => _selectedText = content?.plainText ?? '',
+          contextMenuBuilder: _contextMenu,
+          child: Focus(
+            focusNode: _focus,
+            autofocus: true,
+            child: ListenableBuilder(
+              listenable: model,
+              builder: (context, _) => _dropZone(context, model.files.isEmpty ? _empty(context) : _table(context)),
+            ),
+          ),
         ),
       ),
+    );
+  }
+
+  /// The menu of a right-click in the list: "复制" takes the dragged
+  /// selection when there is one, and the whole text of the cell under the
+  /// mouse otherwise.
+  Widget _contextMenu(BuildContext context, SelectableRegionState state) {
+    final dragged = _selectedText;
+    final text = dragged.isNotEmpty ? dragged : (_contextField?.text ?? '');
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors,
+      buttonItems: [
+        ContextMenuButtonItem(
+          label: tr('复制'),
+          onPressed: text.isEmpty
+              ? null
+              : () {
+                  unawaited(Clipboard.setData(ClipboardData(text: text)));
+                  state.hideToolbar();
+                  showCopied(this.context);
+                },
+        ),
+        if (dragged.isNotEmpty)
+          ContextMenuButtonItem(
+            label: tr('全选文本'),
+            onPressed: () => state.selectAll(),
+          ),
+      ],
     );
   }
 
@@ -386,11 +510,18 @@ class _FileTableState extends State<FileTable> {
       child: Container(
         height: _rowHeight,
         decoration: BoxDecoration(
-          color: selected ? scheme.secondaryContainer : null,
+          // The current file keeps a colour of its own as well: the arrows
+          // move it without checking anything, and it must be easy to follow.
+          color: selected
+              ? scheme.secondaryContainer
+              : current
+                  ? scheme.primaryContainer.withValues(alpha: 0.55)
+                  : null,
           // Only at the bottom: a border on another side would move the
           // cells of this row out of line with the other rows.
           border: Border(bottom: BorderSide(color: scheme.outlineVariant, width: 0.5)),
         ),
+        foregroundDecoration: current ? BoxDecoration(border: Border.all(color: scheme.primary, width: 1)) : null,
         child: Row(
           children: [
             // The mark of the file the right-hand panels show.
@@ -464,9 +595,16 @@ class _FileTableState extends State<FileTable> {
         ],
       ),
     );
-    return SizedBox(
-      width: width,
-      child: tooltip == null ? cell : Tooltip(message: tooltip, waitDuration: const Duration(seconds: 1), child: cell),
+    final content = tooltip == null ? cell : Tooltip(message: tooltip, waitDuration: const Duration(seconds: 1), child: cell);
+    return Listener(
+      // Remembers this cell for the right-click menu, which is built once the
+      // button is released.
+      onPointerDown: (event) {
+        if ((event.buttons & kSecondaryMouseButton) != 0) {
+          _contextField = _Field(value, event.pointer);
+        }
+      },
+      child: SizedBox(width: width, child: content),
     );
   }
 }

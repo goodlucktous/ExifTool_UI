@@ -105,6 +105,42 @@ void main() {
         expect(validateRenameFormat(format), isNull, reason: format);
       }
     });
+
+    test('the example in the menu is the new name of the marked file', () {
+      final date = DateTime(2024, 1, 15, 10, 30);
+      final photo = p.join(temp.path, 'photo.jpg');
+      expect(renameExampleName(renamePresets[0].$2, date, photo), 'IMG_20240115_103000.jpg');
+      expect(renameExampleName(renamePresets[1].$2, date, photo), 'IMG_2024-01-15_103000.jpg');
+      expect(renameExampleName(renamePresets[2].$2, date, photo), 'IMG_2024-01-15 10.30.00.jpg');
+      expect(renameExampleName(renamePresets[3].$2, date, photo), 'IMG_20240115.jpg');
+      // A video gets the matching prefix, and keeps its own extension.
+      expect(
+        renameExampleName(renamePresets[0].$2, date, p.join(temp.path, 'clip.mp4')),
+        'VID_20240115_103000.mp4',
+      );
+      // The other codes are the ones ExifTool adds too.
+      expect(renameExampleName('%%f-%Y%%E', date, photo), 'photo-2024.jpg');
+      // Nothing to fill in without a date.
+      expect(renameExampleName(renamePresets[0].$2, null, photo), isNull);
+    });
+
+    test('the example adds the copy number the folder already asks for', () {
+      final date = DateTime(2024, 1, 15, 10, 30);
+      final photo = File(p.join(temp.path, 'photo.jpg'))..writeAsStringSync('');
+      expect(renameExampleName(renamePresets[0].$2, date, photo.path), 'IMG_20240115_103000.jpg');
+      File(p.join(temp.path, 'IMG_20240115_103000.jpg')).writeAsStringSync('');
+      expect(renameExampleName(renamePresets[0].$2, date, photo.path), 'IMG_20240115_103000-1.jpg');
+      // A file that is already the target of its own name is not a clash.
+      expect(renameExampleName(renamePresets[0].$2, date, p.join(temp.path, 'IMG_20240115_103000.jpg')),
+          'IMG_20240115_103000.jpg');
+      // A target folder is looked in instead of the file's own folder.
+      final target = Directory(p.join(temp.path, 'sorted'))..createSync();
+      File(p.join(target.path, 'IMG_20240115_103000.jpg')).writeAsStringSync('');
+      expect(
+        renameExampleName(renamePresets[0].$2, date, photo.path, destination: target.path),
+        'IMG_20240115_103000-1.jpg',
+      );
+    });
   });
 
   group('setTags', () {

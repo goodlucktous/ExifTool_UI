@@ -483,7 +483,10 @@ const Map<String, String> english = {
   '怎么用': 'How to use it',
   '1. 打开一个文件夹，或把文件拖进窗口。\n'
           '2. 用筛选框缩小范围（支持 * 和 ?，例如 IMG_*.jpg），点表头排序。\n'
-          '3. 选文件：单击选中一个，Ctrl+点击加减，Shift+点击选一段，Ctrl+A 全选。\n'
+          '3. 选文件：单击选中一个，Ctrl+点击加减，Shift+点击选一段，Ctrl+A 全选；'
+          '上下箭头逐个切换当前文件，左右箭头滚动列；按 Enter 或空格切换当前文件的选中状态。\n'
+          '   列表里的文字可以拖选，右键“复制”复制选中的内容；没有拖选时，'
+          '复制右键所在单元格的整条信息（文件名、时间等）。\n'
           '4. 在右侧“操作”里选一项，填好参数，点“预览变更”。\n'
           '5. 看清楚每个文件会从什么变成什么，再点“执行”。\n\n'
           '写入方式在工具栏上：默认每次写入都留一份 <文件名>_original 备份，'
@@ -492,7 +495,11 @@ const Map<String, String> english = {
           '下方“日志”记下了每一条 ExifTool 命令和输出，可以对照学习命令行的写法。':
       '1. Open a folder, or drag files into the window.\n'
           '2. Narrow the list with the filter box (* and ? work, e.g. IMG_*.jpg) and click a header to sort.\n'
-          '3. Select files: click one, Ctrl+click to add or remove, Shift+click for a range, Ctrl+A for all.\n'
+          '3. Select files: click one, Ctrl+click to add or remove, Shift+click for a range, Ctrl+A for all; '
+          'Up/Down move the current file, Left/Right scroll the columns; '
+          'Enter or Space toggles the current file\'s checked state.\n'
+          '   Drag over the text to select it and right-click "Copy"; without a selection it copies the whole '
+          'cell under the mouse (file name, date and so on).\n'
           '4. Choose an action under "Actions" on the right, fill in the options and click "Preview changes".\n'
           '5. Check what each file changes from and to, then click "Run".\n\n'
           'How writes are done is on the toolbar: by default every write leaves a <name>_original backup, '
@@ -517,6 +524,8 @@ const Map<String, String> english = {
   '添加文件': 'Add files',
   '全选 / 取消全选': 'Select all / deselect all',
   '按{column}排序': 'Sort by {column}',
+  '复制': 'Copy',
+  '全选文本': 'Select all text',
   // ui/home_screen.dart
   '打开文件夹…': 'Open folder…',
   '添加文件…': 'Add files…',

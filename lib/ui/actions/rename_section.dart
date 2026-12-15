@@ -82,6 +82,17 @@ class _RenameSectionState extends State<RenameSection> {
     return 'exiftool "-FileName<$_source" -d "$pattern" *.jpg -overwrite_original';
   }
 
+  /// What [format] makes of the file the panels show, for the menu of
+  /// patterns. Falls back to the first selected file, then to [example], when
+  /// no file is marked or the file has no value for the date source.
+  String _exampleName(String example, String format) {
+    final entry = widget.model.current ?? widget.model.selectedEntries.firstOrNull;
+    final name = entry == null
+        ? null
+        : renameExampleName(format, entry.dateOf(_source), entry.path, destination: _target.text);
+    return name ?? example;
+  }
+
   @override
   Widget build(BuildContext context) {
     final model = widget.model;
@@ -134,7 +145,10 @@ class _RenameSectionState extends State<RenameSection> {
                           child: ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: Text(example, style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
+                            title: Text(
+                              _exampleName(example, format),
+                              style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+                            ),
                             subtitle: Text(format, style: commandStyle),
                           ),
                         ),

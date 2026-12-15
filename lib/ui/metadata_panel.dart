@@ -223,10 +223,6 @@ class _TagsViewState extends State<_TagsView> {
       );
 }
 
-void showCopied(BuildContext context) => ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(tr('已复制到剪贴板')), width: 260, duration: const Duration(seconds: 1)),
-    );
-
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader({required this.group});
 

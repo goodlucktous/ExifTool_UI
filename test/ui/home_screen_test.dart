@@ -9,6 +9,9 @@ import 'package:exiftool_ui/ui/actions/date_section.dart';
 import 'package:exiftool_ui/ui/app_theme.dart';
 import 'package:exiftool_ui/ui/file_table.dart';
 import 'package:exiftool_ui/ui/home_screen.dart';
+import 'package:exiftool_ui/ui/side_panel.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -208,6 +211,200 @@ void main() {
     await tester.tap(find.byTooltip('取消选择（Esc）'));
     await tester.pump();
     expect(model.selectedCount, 0);
+  });
+
+  testWidgets('the arrow keys move through the list and its columns', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg', 'c.jpg']);
+    await click(tester, row('a.jpg'));
+    expect(model.current?.name, 'a.jpg');
+    expect(model.selectedCount, 0);
+
+    // Up and down move the mark; they do not check anything.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(model.current?.name, 'b.jpg');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(model.current?.name, 'c.jpg');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(model.current?.name, 'c.jpg');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(model.current?.name, 'b.jpg');
+    expect(model.selectedCount, 0);
+
+    // Left and right move the columns that do not fit in the window.
+    Finder header(String title) => find.descendant(of: find.byType(FileTable), matching: find.text(title));
+    final before = tester.getTopLeft(header('大小')).dx;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final after = tester.getTopLeft(header('大小')).dx;
+    expect(after, lessThan(before));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(tester.getTopLeft(header('大小')).dx, before);
+
+    // Typing in a field keeps the arrows for the caret.
+    await tester.tap(find.byType(TextField).first);
+    await tester.pump();
+    final current = model.current?.name;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(model.current?.name, current);
+  });
+
+  testWidgets('a double click on a row still brings the preview to the front', (tester) async {
+    // On Windows the selection area reacts to mouse clicks of its own.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    await open(tester, ['a.jpg']);
+    await tester.tap(find.widgetWithText(Tab, '元数据'));
+    await calm(tester);
+
+    int sidePage() => tester
+        .widget<IndexedStack>(find.descendant(of: find.byType(SidePanel), matching: find.byType(IndexedStack)))
+        .index!;
+    expect(sidePage(), 1);
+
+    await tester.tap(row('a.jpg'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(row('a.jpg'));
+    await calm(tester);
+    expect(sidePage(), 0);
+  });
+
+  testWidgets('the file the arrows move to is highlighted', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg']);
+    await click(tester, row('a.jpg'));
+
+    /// The row of a file: its background and its border.
+    BoxDecoration rowDecoration(String name) => tester
+        .widget<Container>(find.ancestor(of: row(name), matching: find.byType(Container)).first)
+        .decoration! as BoxDecoration;
+
+    expect(rowDecoration('a.jpg').color, isNotNull);
+    expect(rowDecoration('a.jpg').border, isNotNull);
+    expect(rowDecoration('b.jpg').color, isNull);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(rowDecoration('a.jpg').color, isNull);
+    expect(rowDecoration('b.jpg').color, isNotNull);
+    expect(rowDecoration('b.jpg').border, isNotNull);
+  });
+
+  testWidgets('pressing Enter or space toggles the current file', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg', 'c.jpg']);
+    await click(tester, row('a.jpg'));
+    expect(model.current?.name, 'a.jpg');
+    expect(model.selectedCount, 0);
+
+    // Enter checks the current file.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(model.selectedEntries.map((entry) => entry.name), ['a.jpg']);
+
+    // Enter again unchecks it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(model.selectedCount, 0);
+
+    // The space bar does the same: check the current file again.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(model.selectedEntries.map((entry) => entry.name), ['a.jpg']);
+
+    // The arrows move the current file; Enter checks the new one too,
+    // while the previously checked file stays checked.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(model.selectedEntries.map((entry) => entry.name), ['a.jpg', 'b.jpg']);
+  });
+
+  testWidgets('the right-click menu copies a whole field or a dragged selection', (tester) async {
+    // The right-click of Windows, where a click outside a selection drops it
+    // and the menu then offers the cell under the mouse.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    await open(tester, ['DSC_0001 a rather long file name.jpg', 'b.jpg']);
+    final dated = model.visible.firstWhere((entry) => entry.name == 'b.jpg')..dateOriginal = DateTime(2023, 5, 6, 7, 8, 9);
+    model.show(dated);
+    await tester.pump();
+
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    Future<void> rightClickAt(Offset position) async {
+      final gesture = await tester.startGesture(
+        position,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    Future<void> rightClick(Finder target) => rightClickAt(tester.getCenter(target));
+
+    // A right-click on the name copies the whole name, however much of it
+    // fits in the column.
+    await rightClick(row('DSC_0001 a rather long file name.jpg'));
+    await tester.tap(find.text('复制'));
+    await calm(tester);
+    expect(copied.last, 'DSC_0001 a rather long file name.jpg');
+
+    // And the same for another column: the shooting time.
+    await rightClick(find.text('2023-05-06 07:08:09'));
+    await tester.tap(find.text('复制'));
+    await calm(tester);
+    expect(copied.last, '2023-05-06 07:08:09');
+
+    // Dragging selects characters; a right-click inside the selection copies
+    // only those.
+    final start = tester.getTopLeft(row('b.jpg')) + const Offset(1, 7);
+    final drag = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await drag.moveTo(start + const Offset(10, 0));
+    await tester.pump();
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await rightClickAt(start + const Offset(4, 0));
+    expect(find.text('全选文本'), findsOneWidget);
+    await tester.tap(find.text('复制'));
+    await calm(tester);
+    expect('b.jpg', startsWith(copied.last));
+    expect(copied.last.length, lessThan('b.jpg'.length));
+  });
+
+  testWidgets('the pattern menu shows the marked file\'s new name', (tester) async {
+    await open(tester, ['photo.jpg']);
+    // A date on the file, without asking ExifTool to write one.
+    model.visible.single.dateOriginal = DateTime(2023, 5, 6, 7, 8, 9);
+    await click(tester, row('photo.jpg'));
+    await openActions(tester);
+    await tester.tap(find.widgetWithText(Tab, '重命名'));
+    await calm(tester);
+
+    await tester.tap(find.byTooltip('常用格式'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('IMG_20230506_070809.jpg'), findsOneWidget);
+    expect(find.text('IMG_2023-05-06_070809.jpg'), findsOneWidget);
+    expect(find.text('IMG_2023-05-06 07.08.09.jpg'), findsOneWidget);
+    expect(find.text('IMG_20230506.jpg'), findsOneWidget);
+    // The fixed examples are not shown while a file with a date is marked.
+    expect(find.text('IMG_20240115_103000.jpg'), findsNothing);
   });
 
   testWidgets('sets a date from the date panel: preview, confirm, done', (tester) async {
