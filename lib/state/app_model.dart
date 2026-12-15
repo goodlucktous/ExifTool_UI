@@ -144,6 +144,9 @@ class AppModel extends ChangeNotifier {
 
   final List<FileEntry> _files = [];
 
+  /// Files the user took out of the list. [refresh] must not add them again.
+  final Set<String> _removedKeys = {};
+
   /// Every file that was opened, in the order it was added. The table shows
   /// [visible], which is this list sorted and filtered.
   List<FileEntry> get files => _files;
@@ -265,6 +268,7 @@ class AppModel extends ChangeNotifier {
     _files
       ..clear()
       ..addAll(entries);
+    _removedKeys.clear();
     _selectedKeys.clear();
     _rangeKeys = {};
     _anchorKey = null;
@@ -290,6 +294,7 @@ class AppModel extends ChangeNotifier {
           wanted.add(path);
         }
       }
+      _removedKeys.removeAll([for (final path in wanted) pathKey(path)]);
       final known = {for (final file in _files) file.key};
       return service!.load([for (final path in wanted) if (known.add(pathKey(path))) path]);
     });
@@ -307,7 +312,7 @@ class AppModel extends ChangeNotifier {
       final opened = folder;
       if (opened != null && Directory(opened).existsSync()) {
         final options = ScanOptions(recursive: settings.recursiveScan, allTypes: settings.includeAllTypes);
-        final known = {for (final entry in _files) entry.key};
+        final known = {for (final entry in _files) entry.key, ..._removedKeys};
         final added = [
           for (final path in await scanFolder(opened, options))
             if (known.add(pathKey(path))) path,
@@ -330,6 +335,7 @@ class AppModel extends ChangeNotifier {
   /// Takes the selected files out of the list. The files themselves stay.
   void removeSelected() {
     final removed = {for (final entry in selectedEntries) entry.key};
+    _removedKeys.addAll(removed);
     _files.removeWhere((entry) => removed.contains(entry.key));
     _selectedKeys.removeAll(removed);
     if (removed.contains(_currentKey)) _currentKey = _visible.where((entry) => !removed.contains(entry.key)).firstOrNull?.key;

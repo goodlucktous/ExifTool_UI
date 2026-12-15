@@ -111,6 +111,9 @@ const Map<String, String> english = {
   // ops/rename_op.dart
   '预览重命名': 'Preview rename',
   '按日期重命名': 'Rename by date',
+  '自定义重命名': 'Rename with custom text',
+  '没有生成新的文件名': 'no new file name was produced',
+  '新文件名为空': 'the new file name is empty',
   '无法运行 ExifTool：{error}': 'Could not run ExifTool: {error}',
   '文件名': 'File name',
   '跳过：{reason}': 'Skipped: {reason}',
@@ -357,6 +360,21 @@ const Map<String, String> english = {
   '预览写入位置…': 'Preview location…',
   '清除位置信息…': 'Clear location…',
   // ui/actions/rename_section.dart
+  '自定义字符': 'Custom characters',
+  '请填写自定义字符': 'Type the custom characters',
+  '自定义字符不能包含换行': 'The custom characters cannot contain a line break',
+  '自定义字符里不要带路径，目标位置请填在“目标文件夹”里':
+      'Do not put a path in the custom characters; use the target folder field',
+  '自定义字符里的 % 会被当作格式代码，请不要写 %c、%d、%e、%f 这类组合':
+      'A % in the custom characters is read as a format code; avoid combinations such as %c, %d, %e or %f',
+  '自己写一段文字作为新文件名的开头，后面固定加上 %%-c.%%e':
+      'Write your own text to start the new name; the fixed %%-c.%%e is added after it',
+  '用拍摄时间或文件时间算出新文件名': 'Build the new name from a capture or file date',
+  '例如：旅行_': 'e.g. Trip_',
+  '新文件名 = 自定义字符 + %%-c.%%e：重名时自动加 -1、-2，%%e 保留原扩展名。\n'
+      '例如：{example}':
+      'The new name is the custom characters plus %%-c.%%e: a clash gets -1, -2, '
+          'and %%e keeps the extension.\nExample: {example}',
   '日期来源': 'Date source',
   '文件名格式': 'File name format',
   '常用格式': 'Common formats',
@@ -484,19 +502,20 @@ const Map<String, String> english = {
   '1. 打开一个文件夹，或把文件拖进窗口。\n'
           '2. 用筛选框缩小范围（支持 * 和 ?，例如 IMG_*.jpg），点表头排序。\n'
           '3. 选文件：单击选中一个，Ctrl+点击加减，Shift+点击选一段，Ctrl+A 全选；'
-          '上下箭头逐个切换当前文件，左右箭头滚动列；按 Enter 或空格切换当前文件的选中状态。\n'
+          '上下箭头逐个切换当前文件，Home/End 跳到第一个/最后一个文件，左右箭头滚动列；按 Enter 或空格切换当前文件的选中状态。\n'
           '   列表里的文字可以拖选，右键“复制”复制选中的内容；没有拖选时，'
           '复制右键所在单元格的整条信息（文件名、时间等）。\n'
           '4. 在右侧“操作”里选一项，填好参数，点“预览变更”。\n'
           '5. 看清楚每个文件会从什么变成什么，再点“执行”。\n\n'
           '写入方式在工具栏上：默认每次写入都留一份 <文件名>_original 备份，'
           '需要时可以在“清除/复制”里恢复或删除备份。\n'
-          '按拍摄日期改名之后，本次运行期间可以撤销。\n'
+          '重命名之后，本次运行期间可以撤销。\n'
           '下方“日志”记下了每一条 ExifTool 命令和输出，可以对照学习命令行的写法。':
       '1. Open a folder, or drag files into the window.\n'
           '2. Narrow the list with the filter box (* and ? work, e.g. IMG_*.jpg) and click a header to sort.\n'
           '3. Select files: click one, Ctrl+click to add or remove, Shift+click for a range, Ctrl+A for all; '
-          'Up/Down move the current file, Left/Right scroll the columns; '
+          'Up/Down move the current file, Home/End jump to the first/last file, '
+          'Left/Right scroll the columns; '
           'Enter or Space toggles the current file\'s checked state.\n'
           '   Drag over the text to select it and right-click "Copy"; without a selection it copies the whole '
           'cell under the mouse (file name, date and so on).\n'
@@ -504,7 +523,7 @@ const Map<String, String> english = {
           '5. Check what each file changes from and to, then click "Run".\n\n'
           'How writes are done is on the toolbar: by default every write leaves a <name>_original backup, '
           'and "Remove/Copy" can restore or delete backups.\n'
-          'A rename by date taken can be undone until the program is closed.\n'
+          'A rename can be undone until the program is closed.\n'
           'The log below records every ExifTool command and its output, so you can learn the command-line form.',
   // ui/file_table.dart
   'EXIF 里的拍摄时间（DateTimeOriginal）': 'The date taken in EXIF (DateTimeOriginal)',

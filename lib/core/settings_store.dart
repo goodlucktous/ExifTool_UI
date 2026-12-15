@@ -12,6 +12,7 @@ class Settings {
     this.overwriteOriginal = false,
     this.preserveModifyTime = false,
     this.renameFormat = defaultRenameFormat,
+    this.customRenameText = '',
     List<String>? recentFolders,
     this.themeMode = 'system',
     this.languageMode = 'system',
@@ -38,6 +39,9 @@ class Settings {
   bool preserveModifyTime;
 
   String renameFormat;
+
+  /// The characters typed in the custom-rename mode.
+  String customRenameText;
   List<String> recentFolders;
 
   /// `system`, `light` or `dark`.
@@ -53,6 +57,7 @@ class Settings {
     overwriteOriginal: overwriteOriginal,
     preserveModifyTime: preserveModifyTime,
     renameFormat: renameFormat,
+    customRenameText: customRenameText,
     recentFolders: List.of(recentFolders),
     themeMode: themeMode,
     languageMode: languageMode,
@@ -66,6 +71,7 @@ class Settings {
     'overwriteOriginal': overwriteOriginal,
     'preserveModifyTime': preserveModifyTime,
     'renameFormat': renameFormat,
+    'customRenameText': customRenameText,
     'recentFolders': recentFolders,
     'themeMode': themeMode,
     'languageMode': languageMode,
@@ -92,6 +98,7 @@ class Settings {
         final format? => format,
         _ => defaults.renameFormat,
       },
+      customRenameText: text('customRenameText') ?? defaults.customRenameText,
       recentFolders: [
         for (final folder in savedFolders is List ? savedFolders : const [])
           if (folder is String && folder.trim().isNotEmpty) folder,

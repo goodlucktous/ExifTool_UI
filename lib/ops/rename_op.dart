@@ -14,6 +14,24 @@ import 'plan.dart';
 /// `%%-c`, `%%.c`, `%%5c`, `%%-.4nc` and the like.
 final _copyCode = RegExp(r'%%([-+]?)(\d*)([.:]?)(\d*)([lun]?)c');
 
+/// The same code as `-FileName=` reads it: `%-c`, `%5c`, `%c` and so on.
+final _fileCopyCode = RegExp(r'%([-+]?)(\d*)([.:]?)(\d*)([lun]?)c');
+
+/// A `%` that starts a file name code of `-FileName=`: those parts of a
+/// custom text would not stay as typed.
+final _fileCode = RegExp(r'%[-+]?\d*[.:]?\d*[lu]?[dDfFeEtgso]|%[-+]?\d*[.:]?\d*[lun]?[cC]');
+
+/// The fixed tail of a custom name: the copy number and the extension.
+const customRenameSuffix = '%%-c.%%e';
+
+/// The same tail spelled the way `-FileName=` reads it: one `%` for the
+/// copy number code, and the extension without its dot.
+const customFileSuffix = '%-c.%e';
+
+/// How a new name is made: from a date format, or from custom characters
+/// followed by the fixed [customRenameSuffix].
+enum RenameMode { date, custom }
+
 /// Stands in for the copy number while ExifTool works out the bare name.
 const _copyMarker = '__EXIFTOOL_UI_COPY__';
 
@@ -101,6 +119,22 @@ String? renameExampleName(
     if (samePath(candidate, file) || !File(candidate).existsSync()) return name;
   }
   return bare;
+}
+
+/// The example of a custom name: [text] plus the copy number, which gets
+/// the first free number in the folder the file would land in.
+String customRenameExampleName(String text, String file, {String? destination}) {
+  final folder = destination == null || destination.trim().isEmpty
+      ? p.dirname(file)
+      : p.normalize(p.absolute(destination.trim()));
+  final extension = p.extension(file);
+  final code = _copyCode.firstMatch(customRenameSuffix)!;
+  for (var copy = 0; copy < 10000; copy++) {
+    final name = '$text${_copySuffix(code, copy)}$extension';
+    final candidate = p.normalize(p.join(folder, name));
+    if (samePath(candidate, file) || !File(candidate).existsSync()) return name;
+  }
+  return '$text$extension';
 }
 
 /// The date codes and escaped file name codes of [format], filled in.
@@ -222,29 +256,67 @@ List<(String, String)> renameSources() => [
 /// A leading `IMG_`/`VID_` follows the kind of file: the same pattern gives
 /// photos `IMG_` and videos `VID_`. A pattern without that prefix is used
 /// exactly as typed.
+///
+/// [RenameMode.custom] renames to the custom characters of [format] plus
+/// the fixed [customRenameSuffix].
 class RenameRequest {
   RenameRequest({
     required this.files,
     required this.sourceTag,
     required this.format,
     this.destinationDirectory,
+    this.mode = RenameMode.date,
   });
+
+  /// A custom rename: [format] is the custom text followed by the fixed
+  /// [customRenameSuffix]. There is no date source.
+  RenameRequest.custom({
+    required this.files,
+    required String text,
+    this.destinationDirectory,
+  })  : sourceTag = 'FileModifyDate',
+        format = '$text$customRenameSuffix',
+        mode = RenameMode.custom;
 
   final List<String> files;
   final String sourceTag;
   final String format;
 
+  /// `date` or `custom`.
+  final RenameMode mode;
+
   /// A different folder to move the files to; null keeps them where they are.
   final String? destinationDirectory;
+
+  /// The title of the operation, for the plan.
+  String get title => mode == RenameMode.custom ? tr('自定义重命名') : tr('按日期重命名');
 
   static final _prefixPattern = RegExp(r'^(?:IMG_|VID_)');
 
   /// [format] with the prefix that fits [file]: photos keep `IMG_`, videos
   /// get `VID_`.
   String formatFor(String file) {
+    if (mode == RenameMode.custom) return format;
     final match = _prefixPattern.firstMatch(format);
     if (match == null) return format;
     return '${isVideoFile(file) ? 'VID_' : 'IMG_'}${format.substring(match.end)}';
+  }
+
+  /// [format] the way `-FileName=`/`-TestName=` reads it: a custom text is
+  /// literal, so only the fixed tail keeps codes, spelled with one `%`.
+  String _fileFormat(String format) {
+    if (mode != RenameMode.custom) return format;
+    final tail = format.endsWith(customRenameSuffix)
+        ? format.substring(0, format.length - customRenameSuffix.length)
+        : format;
+    return '$tail$customFileSuffix';
+  }
+
+  /// The copy-number code of [file]'s format, as the way the command reads
+  /// it needs it.
+  RegExpMatch? _copyCodeOf(String file) {
+    if (mode == RenameMode.custom) return _fileCopyCode.firstMatch(_fileFormat(formatFor(file)));
+    return _copyCode.firstMatch(formatFor(file));
   }
 
   /// `-d` value: a format alone, or the target folder followed by it.
@@ -272,6 +344,63 @@ class RenameRequest {
         summarizeFiles(files),
       ];
 
+  /// The arguments that come before the files of a dry run command.
+  List<String> _previewHead(String format, List<String> files) {
+    if (mode == RenameMode.custom) {
+      return ['-TestName=${_targetOf(_fileFormat(format))}', ...files];
+    }
+    return ['-TestName<$sourceTag', '-d', _targetOf(format), ...files];
+  }
+
+  /// The lines the dry run command's `display` shows.
+  List<Object> _previewDisplay(String format, List<String> files) {
+    if (mode == RenameMode.custom) {
+      return ['-TestName=${_targetOf(_fileFormat(format))}', summarizeFiles(files)];
+    }
+    return _display('-TestName<$sourceTag', format, files);
+  }
+
+  /// The arguments that come before the files of an apply command.
+  List<String> _applyHead(String format, List<String> files) {
+    if (mode == RenameMode.custom) {
+      return ['-v0', '-FileName=${_targetOf(_fileFormat(format))}', ...files];
+    }
+    return ['-v0', '-FileName<$sourceTag', '-d', _targetOf(format), ...files];
+  }
+
+  /// The lines the apply command's `display` shows.
+  List<Object> _applyDisplay(String format, List<String> files) {
+    if (mode == RenameMode.custom) {
+      return ['-v0', '-FileName=${_targetOf(_fileFormat(format))}', summarizeFiles(files)];
+    }
+    return _display('-FileName<$sourceTag>', format, files, extraOptions: const ['-v0']);
+  }
+
+  /// The arguments that come before the files of a command that previews
+  /// each file separately: the copy number is not left to ExifTool.
+  List<String> _acrossArgs(String markedFormat, List<String> group) {
+    final args = <String>[];
+    if (mode == RenameMode.custom) {
+      final assignment = '-TestName=${_targetOf(markedFormat)}';
+      for (final file in group) {
+        args.addAll([assignment, file, '-execute']);
+      }
+    } else {
+      for (final file in group) {
+        args.addAll(['-TestName<$sourceTag', '-d', _targetOf(markedFormat), file, '-execute']);
+      }
+    }
+    return args;
+  }
+
+  /// The lines the across-folders command's display shows.
+  List<Object> _acrossDisplay(String format, List<String> group) {
+    if (mode == RenameMode.custom) {
+      return ['-TestName=${_targetOf(_fileFormat(format))}', summarizeFiles(group)];
+    }
+    return _display('-TestName<$sourceTag', format, group);
+  }
+
   /// Whether the copy number has to be worked out here instead of by ExifTool.
   ///
   /// ExifTool starts its copy number again in every folder. When the files
@@ -289,7 +418,7 @@ class RenameRequest {
   /// [numbersAcrossFolders], where the numbers are not left to ExifTool.
   List<ExifCommand> renameToCommands(Map<String, String> renamedTo) => [
         ExifCommand(
-          title: tr('按日期重命名'),
+          title: title,
           args: [
             for (final entry in renamedTo.entries) ...[
               '-v0',
@@ -298,7 +427,11 @@ class RenameRequest {
               '-execute',
             ],
           ],
-          display: ['-v0', '-FileName<$sourceTag', summarizeFiles(renamedTo.keys.toList())],
+          display: [
+            '-v0',
+            mode == RenameMode.custom ? '-FileName=<name>' : '-FileName<$sourceTag',
+            summarizeFiles(renamedTo.keys.toList()),
+          ],
         ),
       ];
 
@@ -311,8 +444,8 @@ class RenameRequest {
         for (final (format, group) in _groups(files ?? this.files))
           ExifCommand(
             title: tr('预览重命名'),
-            args: ['-TestName<$sourceTag', '-d', _targetOf(format), ...group],
-            display: _display('-TestName<$sourceTag', format, group),
+            args: _previewHead(format, group),
+            display: _previewDisplay(format, group),
           ),
       ];
 
@@ -328,9 +461,9 @@ class RenameRequest {
   List<ExifCommand> applyCommands([Iterable<String>? files]) => [
         for (final (format, group) in _groups(files ?? this.files))
           ExifCommand(
-            title: tr('按日期重命名'),
-            args: ['-v0', '-FileName<$sourceTag', '-d', _targetOf(format), ...group],
-            display: _display('-FileName<$sourceTag>', format, group, extraOptions: const ['-v0']),
+            title: title,
+            args: _applyHead(format, group),
+            display: _applyDisplay(format, group),
           ),
       ];
 }
@@ -417,19 +550,14 @@ Future<RenamePreview> _previewAcrossFolders(ExifTool exiftool, RenameRequest req
   // first would get a name.
   final markedPaths = <String, String>{};
   for (final (format, group) in request._groups(request.files)) {
-    final marked = format.replaceAll(_copyCode, _copyMarker);
+    final commandFormat = request._fileFormat(format);
+    final marked = request.mode == RenameMode.custom
+        ? commandFormat.replaceAll(_fileCopyCode, _copyMarker)
+        : format.replaceAll(_copyCode, _copyMarker);
     final command = ExifCommand(
       title: tr('预览重命名'),
-      args: [
-        for (final file in group) ...[
-          '-TestName<${request.sourceTag}',
-          '-d',
-          request._targetOf(marked),
-          file,
-          '-execute',
-        ],
-      ],
-      display: request._display('-TestName<${request.sourceTag}', format, group),
+      args: request._acrossArgs(marked, group),
+      display: request._acrossDisplay(format, group),
     );
     final output = await exiftool.run(command, knownPaths: knownPaths);
     if (output.startFailed || output.timedOut) {
@@ -458,7 +586,7 @@ Map<String, String> _numberAcrossFolders(RenameRequest request, Map<String, Stri
   for (final file in request.files) {
     final markedPath = markedPaths[pathKey(file)];
     if (markedPath == null) continue;
-    final code = _copyCode.firstMatch(request.formatFor(file));
+    final code = request._copyCodeOf(file);
     final marker = p.basename(markedPath).indexOf(_copyMarker);
     if (code == null || marker < 0) {
       numbered[pathKey(file)] = markedPath;
@@ -503,7 +631,7 @@ RenamePreview _previewFrom(
     renamedCount: oldPaths.length,
     runs: runs,
     plan: OpPlan(
-      title: tr('按日期重命名'),
+      title: request.title,
       commands: oldPaths.isEmpty
           ? const []
           : request.numbersAcrossFolders
@@ -530,20 +658,21 @@ RenamePreview _previewFrom(
     final target = newPaths[pathKey(file)];
     if (target == null) {
       // No "old --> new" line: the file keeps its name. ExifTool says why on
-      // stderr: no usable date, or the name is what it would become anyway.
+      // stderr: no usable date for a date rename, or a bad new name.
       final reasons = {
         for (final message in messagesByFile[pathKey(file)] ?? const <ExifMessage>[])
-          _reasonOf(message, request.sourceTag),
+          _reasonOf(message, request),
       };
+      final reason = reasons.isEmpty
+          ? request.mode == RenameMode.custom
+              ? tr('没有生成新的文件名')
+              : tr('没有{date}', {'date': _labelOf(request.sourceTag)})
+          : reasons.join(tr('；'));
       rows.add(ChangeRow(
         file: file,
         field: tr('文件名'),
         before: p.basename(file),
-        after: tr('跳过：{reason}', {
-          'reason': reasons.isEmpty
-              ? tr('没有{date}', {'date': _labelOf(request.sourceTag)})
-              : reasons.join(tr('；')),
-        }),
+        after: tr('跳过：{reason}', {'reason': reason}),
         problem: true,
       ));
       continue;
@@ -614,9 +743,12 @@ String _labelOf(String tag) =>
     renameSources().where((source) => source.$1 == tag).map((source) => source.$2).firstOrNull ?? tag;
 
 /// Why ExifTool did not rename a file, in the app's words.
-String _reasonOf(ExifMessage message, String sourceTag) {
-  if (message.text.startsWith('No writable tags set')) {
-    return tr('文件里没有{date}', {'date': _labelOf(sourceTag)});
+String _reasonOf(ExifMessage message, RenameRequest request) {
+  if (request.mode == RenameMode.date && message.text.startsWith('No writable tags set')) {
+    return tr('文件里没有{date}', {'date': _labelOf(request.sourceTag)});
+  }
+  if (request.mode == RenameMode.custom && message.text.startsWith('New file name is empty')) {
+    return tr('新文件名为空');
   }
   if (message.text.startsWith('File name is unchanged')) return tr('文件名已经符合这个格式');
   if (message.text.startsWith('Error creating directory')) return tr('无法创建目标文件夹');
@@ -632,5 +764,22 @@ String? validateRenameFormat(String format) {
   }
   if (!format.contains('%')) return tr('文件名格式里需要有日期代码，例如 %Y%m%d');
   if (!format.contains('%%e') && !format.contains('%e')) return tr('文件名格式末尾通常要有 %%e 来保留扩展名');
+  return null;
+}
+
+/// What is wrong with [text] as the custom part of a new name, or null.
+///
+/// The fixed `%%-c.%%e` tail is added separately; only what the user typed
+/// is checked here. The characters are literal, but a `%` followed by a
+/// name code would be read by ExifTool as a code instead of as text.
+String? validateCustomRename(String text) {
+  if (text.trim().isEmpty) return tr('请填写自定义字符');
+  if (text.contains('\n') || text.contains('\r')) return tr('自定义字符不能包含换行');
+  if (text.contains(p.separator) || text.contains('/') || text.contains('\\')) {
+    return tr('自定义字符里不要带路径，目标位置请填在“目标文件夹”里');
+  }
+  if (_fileCode.hasMatch(text)) {
+    return tr('自定义字符里的 % 会被当作格式代码，请不要写 %c、%d、%e、%f 这类组合');
+  }
   return null;
 }

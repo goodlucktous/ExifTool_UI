@@ -106,6 +106,51 @@ void main() {
       }
     });
 
+    test('custom rename asks ExifTool for the literal text plus the fixed tail', () {
+      final request = RenameRequest.custom(files: files, text: '旅行_');
+      expect(request.mode, RenameMode.custom);
+      expect(request.format, '旅行_%%-c.%%e');
+      expect(request.dryRunCommands().single.args, ['-TestName=旅行_%-c.%e', ...files]);
+      expect(request.applyCommands().single.args, ['-v0', '-FileName=旅行_%-c.%e', ...files]);
+      expect(request.applyCommands().single.display, ['-v0', '-FileName=旅行_%-c.%e', anything]);
+    });
+
+    test('custom rename puts a target folder in front of the literal pattern', () {
+      final folder = p.join(temp.path, 'sorted');
+      final request = RenameRequest.custom(files: files, text: 'my photo', destinationDirectory: folder);
+      final pattern = '${p.normalize(p.absolute(folder))}${p.separator}my photo%-c.%e';
+      expect(request.dryRunCommands().single.args.first, '-TestName=$pattern');
+      expect(request.applyCommands().single.args[1], '-FileName=$pattern');
+    });
+
+    test('custom rename keeps its text for videos too', () {
+      final request = RenameRequest.custom(files: ['C:/p/clip.mp4'], text: 'IMG_');
+      expect(request.formatFor('C:/p/clip.mp4'), 'IMG_%%-c.%%e');
+      expect(request.dryRunCommands(), hasLength(1));
+      expect(request.dryRunCommands().single.args.first, '-TestName=IMG_%-c.%e');
+    });
+
+    test('custom text is checked for name codes and paths', () {
+      expect(validateCustomRename('旅行_'), isNull);
+      expect(validateCustomRename('50%'), isNull);
+      expect(validateCustomRename('100%%'), isNull);
+      expect(validateCustomRename(''), isNotNull);
+      expect(validateCustomRename('a/b'), isNotNull);
+      expect(validateCustomRename('a\nb'), isNotNull);
+      expect(validateCustomRename('a%e'), isNotNull);
+      expect(validateCustomRename('a%-c'), isNotNull);
+      expect(validateCustomRename('a%f'), isNotNull);
+    });
+
+    test('the custom example uses the first free copy number', () {
+      final photo = p.join(temp.path, 'photo.jpg');
+      expect(customRenameExampleName('旅行_', photo), '旅行_.jpg');
+      File(p.join(temp.path, '旅行_.jpg')).writeAsStringSync('');
+      expect(customRenameExampleName('旅行_', photo), '旅行_-1.jpg');
+      final target = Directory(p.join(temp.path, 'sorted'))..createSync();
+      expect(customRenameExampleName('旅行_', photo, destination: target.path), '旅行_.jpg');
+    });
+
     test('the example in the menu is the new name of the marked file', () {
       final date = DateTime(2024, 1, 15, 10, 30);
       final photo = p.join(temp.path, 'photo.jpg');

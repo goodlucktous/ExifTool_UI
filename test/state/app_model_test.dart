@@ -244,6 +244,27 @@ void main() {
     expect(File(files[0]).existsSync(), isTrue);
   });
 
+  test('a custom rename does not bring back files removed from the list', () async {
+    box.images(['a.jpg', 'b.jpg']);
+    await model.openFolder(box.root.path);
+    final b = model.visible.firstWhere((entry) => entry.name == 'b.jpg');
+    model.toggle(b, extend: false);
+    model.removeSelected();
+    expect(names(model.visible), ['a.jpg']);
+
+    model.selectAll();
+    final preview = await previewRename(
+      model.exiftool!,
+      RenameRequest.custom(
+        files: [for (final entry in model.selectedEntries) entry.path],
+        text: '旅行_',
+      ),
+    );
+    final outcome = await model.run(preview.plan);
+    expect(outcome!.error, isNull);
+    expect(names(model.visible), ['旅行_.jpg']);
+  });
+
   group('without ExifTool', () {
     test('it says so instead of failing somewhere unexpected', () async {
       final folder = await Sandbox.create();

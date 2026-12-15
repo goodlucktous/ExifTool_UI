@@ -206,6 +206,18 @@ class _FileTableState extends State<FileTable> {
     }
   }
 
+  /// Home and End put the mark on the first or last file, and show the top
+  /// or the bottom of the list.
+  void _moveCurrentTo(bool end) {
+    final visible = widget.model.visible;
+    if (visible.isEmpty) return;
+    widget.model.show(visible[end ? visible.length - 1 : 0]);
+    if (_vertical.hasClients) {
+      final position = _vertical.position;
+      _vertical.jumpTo(end ? position.maxScrollExtent : position.minScrollExtent);
+    }
+  }
+
   /// Enter, and the space bar, toggle the current file: the one the
   /// arrows moved to. It is checked when unchecked, unchecked when
   /// checked; the other files keep their state.
@@ -245,6 +257,8 @@ class _FileTableState extends State<FileTable> {
         const SingleActivator(LogicalKeyboardKey.insert, control: true): model.invertSelection,
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveCurrent(-1),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveCurrent(1),
+        const SingleActivator(LogicalKeyboardKey.home): () => _moveCurrentTo(false),
+        const SingleActivator(LogicalKeyboardKey.end): () => _moveCurrentTo(true),
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _scrollSideways(-_sidewaysStep),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => _scrollSideways(_sidewaysStep),
         const SingleActivator(LogicalKeyboardKey.enter): _enterCurrent,

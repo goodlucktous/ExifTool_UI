@@ -6,6 +6,7 @@ import 'package:exiftool_ui/core/settings_store.dart';
 import 'package:exiftool_ui/ops/date_ops.dart';
 import 'package:exiftool_ui/state/app_model.dart';
 import 'package:exiftool_ui/ui/actions/date_section.dart';
+import 'package:exiftool_ui/ui/actions/rename_section.dart';
 import 'package:exiftool_ui/ui/app_theme.dart';
 import 'package:exiftool_ui/ui/file_table.dart';
 import 'package:exiftool_ui/ui/home_screen.dart';
@@ -252,6 +253,26 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
     expect(model.current?.name, current);
+  });
+
+  testWidgets('Home and End jump to the first and last file', (tester) async {
+    final names = [for (var i = 0; i < 40; i++) 'img_${i.toString().padLeft(2, '0')}.jpg'];
+    await open(tester, names);
+    await click(tester, row(names.first));
+    expect(model.current?.name, names.first);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pump();
+    expect(model.current?.name, names.last);
+    expect(row(names.last), findsWidgets);
+    expect(row(names.first), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pump();
+    expect(model.current?.name, names.first);
+    expect(row(names.first), findsWidgets);
+    expect(row(names.last), findsNothing);
+    expect(model.selectedCount, 0);
   });
 
   testWidgets('a double click on a row still brings the preview to the front', (tester) async {
@@ -564,6 +585,53 @@ void main() {
     expect(model.visible.map((entry) => entry.name), ['x.jpg', 'y.jpg']);
     expect(model.canUndoRename, isFalse);
     expect(model.log.last.title, '撤销重命名');
+  });
+
+  testWidgets('renames with custom characters and undoes it', (tester) async {
+    await open(tester, ['x.jpg', 'y.jpg']);
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+
+    await openActions(tester);
+    await tester.tap(find.widgetWithText(Tab, '重命名'));
+    await calm(tester);
+
+    // Switch this page to the custom mode; the date source is then hidden.
+    final modeMenu = find.descendant(
+      of: find.byType(RenameSection),
+      matching: find.byWidgetPredicate((widget) => widget is DropdownButtonFormField),
+    ).first;
+    await tester.tap(modeMenu);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('自定义重命名').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('日期来源'), findsNothing);
+    expect(find.text('%%-c.%%e'), findsOneWidget);
+
+    final customField = find.descendant(
+      of: find.byType(RenameSection),
+      matching: find.byType(TextField),
+    ).first;
+    await tester.enterText(customField, '旅行_');
+    await tester.pump();
+    expect(find.textContaining('-FileName=旅行_%-c.%e'), findsOneWidget);
+
+    await tester.tap(find.text('预览新文件名…'));
+    await until(tester, () => find.text('确认变更：自定义重命名').evaluate().isNotEmpty);
+    expect(find.text('旅行_.jpg'), findsOneWidget);
+    expect(find.text('旅行_-1.jpg'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '执行'));
+    await settle(tester);
+    expect(model.visible.map((entry) => entry.name), ['旅行_.jpg', '旅行_-1.jpg']);
+    expect(model.canUndoRename, isTrue);
+
+    final undo = find.text('撤销上次重命名（2 个文件）');
+    await tester.ensureVisible(undo);
+    await tester.pump();
+    await tester.tap(undo);
+    await settle(tester);
+    expect(model.visible.map((entry) => entry.name), ['x.jpg', 'y.jpg']);
   });
 
   testWidgets('the log panel shows what was asked of ExifTool', (tester) async {
