@@ -404,6 +404,9 @@ class AppModel extends ChangeNotifier {
   /// Makes [entry] the file the right-hand panels show.
   void show(FileEntry entry) {
     _currentKey = entry.key;
+    // A Shift+click counts from the file that was clicked last, even when
+    // that click only moved the mark.
+    _anchorKey = entry.key;
     notifyListeners();
   }
 

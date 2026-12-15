@@ -8,7 +8,7 @@
 ; "Select Destination Location" page, so the install folder can be chosen.
 
 #define AppName "ExifTool UI"
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 #define AppPublisher "BrightOcean"
 #define AppExeName "exiftool_ui.exe"
 #define SourceDir "..\..\dist\exiftool_ui"

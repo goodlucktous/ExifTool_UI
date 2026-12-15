@@ -7,7 +7,7 @@ import '../ops/runner.dart';
 import 'common.dart';
 
 /// The version shown in "About". Keep it in step with pubspec.yaml.
-const appVersion = '0.3.0';
+const appVersion = '0.4.0';
 
 /// How ExifTool command lines are shown.
 const commandStyle = TextStyle(

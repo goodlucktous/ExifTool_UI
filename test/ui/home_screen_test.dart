@@ -107,6 +107,12 @@ void main() {
 
   Finder row(String name) => find.descendant(of: find.byType(FileTable), matching: find.text(name));
 
+  /// The checkbox of a row of the file list.
+  Finder checkboxOf(String name) => find.descendant(
+        of: find.ancestor(of: row(name), matching: find.byType(InkWell)).first,
+        matching: find.byType(Checkbox),
+      );
+
   /// The fields of the date page; its first one is the date the "set" mode
   /// writes.
   Finder dateFields() => find.descendant(of: find.byType(DateSection), matching: find.byType(TextField));
@@ -147,10 +153,15 @@ void main() {
     // By name, and by number within the name: IMG_2 before IMG_10.
     expect(model.visible.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_2.jpg', 'IMG_10.jpg', 'photo 001.jpg']);
 
-    // A click selects one file only, and at once.
+    // A click only moves the mark of the file the panels show; it checks
+    // nothing.
     await click(tester, row('IMG_2.jpg'));
-    expect(model.selectedEntries.map((entry) => entry.name), ['IMG_2.jpg']);
+    expect(model.selectedCount, 0);
     expect(model.current?.name, 'IMG_2.jpg');
+
+    // The checkbox checks it, at once.
+    await click(tester, checkboxOf('IMG_2.jpg'));
+    expect(model.selectedEntries.map((entry) => entry.name), ['IMG_2.jpg']);
 
     // Ctrl+click adds.
     await click(tester, row('DSC_001.jpg'), control: true);
@@ -160,9 +171,14 @@ void main() {
     await click(tester, row('photo 001.jpg'), shift: true);
     expect(model.selectedEntries.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_2.jpg', 'IMG_10.jpg', 'photo 001.jpg']);
 
-    // Ctrl+click on a selected file removes it.
+    // Ctrl+click on a checked file removes it.
     await click(tester, row('IMG_2.jpg'), control: true);
     expect(model.selectedEntries.map((entry) => entry.name), ['DSC_001.jpg', 'IMG_10.jpg', 'photo 001.jpg']);
+
+    // A plain click leaves the checks alone.
+    await click(tester, row('IMG_10.jpg'));
+    expect(model.selectedCount, 3);
+    expect(model.current?.name, 'IMG_10.jpg');
 
     // The filter keeps matching names only.
     await tester.enterText(find.byType(TextField).first, 'IMG_*.jpg');
@@ -197,7 +213,7 @@ void main() {
   testWidgets('sets a date from the date panel: preview, confirm, done', (tester) async {
     await open(tester, ['a.jpg', 'b.jpg', 'c.jpg']);
 
-    await click(tester, row('a.jpg'));
+    await click(tester, row('a.jpg'), control: true);
     await click(tester, row('c.jpg'), control: true);
     await openActions(tester);
     expect(find.textContaining('下面的操作作用于已选的 2 个文件'), findsOneWidget);
