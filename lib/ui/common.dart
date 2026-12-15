@@ -346,3 +346,8 @@ String folderLabel(String folder) {
   final name = p.basename(folder);
   return name.isEmpty ? folder : name;
 }
+
+/// Says that something went into the clipboard.
+void showCopied(BuildContext context) => ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tr('已复制到剪贴板')), width: 260, duration: const Duration(seconds: 1)),
+    );

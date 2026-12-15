@@ -63,6 +63,145 @@ const renamePresets = [
   ('IMG_20240115.jpg', 'IMG_%Y%m%d%%-c.%%e'),
 ];
 
+/// What [format] makes of [file] when [date] is the value of the picked date
+/// source, for the examples under the menu of patterns.
+///
+/// This follows the two parsers a `-FileName<...` pattern goes through:
+/// the date codes first (`%Y`, `%m`...), then the file name codes that were
+/// escaped with an extra `%` (`%%e` is the extension). A copy number gets the
+/// first free number in the folder the file would land in, so the example
+/// shows the same `-1` the rename itself would add.
+///
+/// Returns null when there is no date to fill in.
+String? renameExampleName(
+  String format,
+  DateTime? date,
+  String file, {
+  String? destination,
+}) {
+  if (date == null) return null;
+  final prefix = RenameRequest._prefixPattern.firstMatch(format);
+  final withPrefix = prefix == null
+      ? format
+      : '${isVideoFile(file) ? 'VID_' : 'IMG_'}${format.substring(prefix.end)}';
+  final code = _copyCode.firstMatch(withPrefix);
+  final marked = code == null
+      ? withPrefix
+      : withPrefix.replaceRange(code.start, code.end, _copyMarker);
+  final rendered = _renderRenameFormat(marked, date, file);
+  final marker = rendered.indexOf(_copyMarker);
+  if (marker < 0) return rendered;
+  final bare = rendered.replaceRange(marker, marker + _copyMarker.length, '');
+  final folder = destination == null || destination.trim().isEmpty
+      ? p.dirname(file)
+      : p.normalize(p.absolute(destination.trim()));
+  for (var copy = 0; copy < 10000; copy++) {
+    final name = '${bare.substring(0, marker)}${_copySuffix(code!, copy)}${bare.substring(marker)}';
+    final candidate = p.normalize(p.join(folder, name));
+    if (samePath(candidate, file) || !File(candidate).existsSync()) return name;
+  }
+  return bare;
+}
+
+/// The date codes and escaped file name codes of [format], filled in.
+String _renderRenameFormat(String format, DateTime date, String file) {
+  final name = p.basename(file);
+  final extension = p.extension(name);
+  final out = StringBuffer();
+  var index = 0;
+  while (index < format.length) {
+    final char = format[index];
+    if (char != '%' || index + 1 >= format.length) {
+      out.write(char);
+      index++;
+      continue;
+    }
+    if (format[index + 1] == '%') {
+      // The date parser gives `%%` as `%`; the file name parser then reads
+      // the code behind it, such as `e` for the extension without its dot.
+      final fileCode = index + 2 < format.length ? format[index + 2] : '';
+      final value = switch (fileCode) {
+        'e' => extension.startsWith('.') ? extension.substring(1) : extension,
+        'E' => extension,
+        'f' => p.basenameWithoutExtension(name),
+        'F' => name,
+        'd' => p.dirname(file),
+        _ => null,
+      };
+      if (value == null) {
+        out.write(fileCode.isEmpty ? '%' : '%$fileCode');
+        index += 2 + (fileCode.isEmpty ? 0 : 1);
+      } else {
+        out.write(value);
+        index += 3;
+      }
+      continue;
+    }
+    var next = index + 1;
+    var pad = '';
+    if ('-_0'.contains(format[next])) {
+      pad = format[next];
+      next++;
+    }
+    var width = '';
+    while (next < format.length && int.tryParse(format[next]) != null) {
+      width += format[next];
+      next++;
+    }
+    if (next >= format.length) {
+      out.write(format.substring(index));
+      break;
+    }
+    final value = _dateValue(format[next], date, pad, int.tryParse(width));
+    out.write(value ?? format.substring(index, next + 1));
+    index = next + 1;
+  }
+  return out.toString();
+}
+
+const _weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const _weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const _monthNames = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/// One date code of ExifTool's `-d`, the way Perl's `strftime` writes it.
+String? _dateValue(String code, DateTime date, String pad, int? width) {
+  String number(int value, int digits, {String spacing = ''}) {
+    final text = value.toString();
+    final size = width ?? digits;
+    final mode = pad.isEmpty ? spacing : pad;
+    if (mode == '-' || text.length >= size) return text;
+    return '${(mode == '_' ? ' ' : '0') * (size - text.length)}$text';
+  }
+
+  return switch (code) {
+    'Y' => number(date.year, 4),
+    'y' => number(date.year % 100, 2),
+    'm' => number(date.month, 2),
+    'd' => number(date.day, 2),
+    'e' => number(date.day, 2, spacing: '_'),
+    'H' => number(date.hour, 2),
+    'I' => number(date.hour % 12 == 0 ? 12 : date.hour % 12, 2),
+    'M' => number(date.minute, 2),
+    'S' => number(date.second, 2),
+    'j' => number(
+      DateTime.utc(date.year, date.month, date.day).difference(DateTime.utc(date.year)).inDays + 1,
+      3,
+    ),
+    'w' => number(date.weekday % 7, 1),
+    'u' => number(date.weekday, 1),
+    'a' => _weekdays[date.weekday % 7],
+    'A' => _weekdayNames[date.weekday % 7],
+    'b' || 'h' => _months[date.month - 1],
+    'B' => _monthNames[date.month - 1],
+    'p' => date.hour < 12 ? 'AM' : 'PM',
+    _ => null,
+  };
+}
+
 /// The dates a new file name can be built from.
 ///
 /// The EXIF dates and the file system dates are told apart by their labels:
