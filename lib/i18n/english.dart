@@ -110,6 +110,7 @@ const Map<String, String> english = {
   '删除': 'Delete',
   // ops/rename_op.dart
   '预览重命名': 'Preview rename',
+  '命名方式': 'Naming method',
   '按日期重命名': 'Rename by date',
   '自定义重命名': 'Rename with custom text',
   '没有生成新的文件名': 'no new file name was produced',
@@ -274,6 +275,8 @@ const Map<String, String> english = {
           'and the tags are read back afterwards.',
   '改为': 'Set to',
   '现在': 'Now',
+  '历史': 'History',
+  '暂无历史记录': 'No history yet',
   '清除': 'Clear',
   '同时写入时区偏移（OffsetTime）': 'Also write the time zone offset (OffsetTime)',
   '只写日期不写时间时，时间部分按 00:00:00。': 'A date without a time is written with 00:00:00.',
@@ -371,17 +374,17 @@ const Map<String, String> english = {
       'Write your own text to start the new name; the fixed %%-c.%%e is added after it',
   '用拍摄时间或文件时间算出新文件名': 'Build the new name from a capture or file date',
   '例如：旅行_': 'e.g. Trip_',
-  '新文件名 = 自定义字符 + %%-c.%%e：重名时自动加 -1、-2，%%e 保留原扩展名。\n'
+  '新文件名 = 自定义字符 + %%-c.%%e：同名时按顺序加 -1、-2，%%e 保留原扩展名。\n'
       '例如：{example}':
-      'The new name is the custom characters plus %%-c.%%e: a clash gets -1, -2, '
+      'The new name is the custom characters plus %%-c.%%e: a clash gets -1, -2, ... in order, '
           'and %%e keeps the extension.\nExample: {example}',
   '日期来源': 'Date source',
   '文件名格式': 'File name format',
   '常用格式': 'Common formats',
-  '%Y 年　%m 月　%d 日　%H 时　%M 分　%S 秒　%%-c 重名时加 -1、-2　%%e 保留原扩展名\n'
+  '%Y 年　%m 月　%d 日　%H 时　%M 分　%S 秒　%%-c 重名时依次加 -1、-2　%%e 保留原扩展名\n'
       '格式以 IMG_ 开头时，视频文件会自动改用 VID_ 前缀':
       '%Y year　%m month　%d day　%H hour　%M minute　%S second　'
-          '%%-c adds -1, -2 on a clash　%%e keeps the extension\n'
+          '%%-c adds -1, -2 in order on a clash　%%e keeps the extension\n'
           'When the pattern starts with IMG_, videos get a VID_ prefix instead',
   '目标文件夹': 'Target folder',
   '留空：原地改名': 'Empty: rename in place',
@@ -544,6 +547,11 @@ const Map<String, String> english = {
   '全选 / 取消全选': 'Select all / deselect all',
   '按{column}排序': 'Sort by {column}',
   '复制': 'Copy',
+  '打开文件目录': 'Open file folder',
+  '拖动调整顺序': 'Drag to reorder',
+  '大图标': 'Large icons',
+  '小图标': 'Small icons',
+  '详细信息': 'Details',
   '全选文本': 'Select all text',
   // ui/home_screen.dart
   '打开文件夹…': 'Open folder…',

@@ -163,8 +163,12 @@ class AppModel extends ChangeNotifier {
 
   SortColumn sortColumn = SortColumn.name;
   bool descending = false;
+  bool _manualOrder = false;
   String filterText = '';
   NameFilter _filter = NameFilter.empty();
+
+  /// Whether the list is shown in the order the user dragged it into.
+  bool get manualOrder => _manualOrder;
 
   bool busy = false;
   String? busyLabel;
@@ -268,6 +272,7 @@ class AppModel extends ChangeNotifier {
     _files
       ..clear()
       ..addAll(entries);
+    _manualOrder = false;
     _removedKeys.clear();
     _selectedKeys.clear();
     _rangeKeys = {};
@@ -357,12 +362,29 @@ class AppModel extends ChangeNotifier {
   /// Sorts by [column]; clicking the column that already sorts reverses the
   /// order.
   void sortBy(SortColumn column) {
-    if (column == sortColumn) {
-      descending = !descending;
-    } else {
+    if (_manualOrder || column != sortColumn) {
+      _manualOrder = false;
       sortColumn = column;
       descending = false;
+    } else {
+      descending = !descending;
     }
+    _recomputeVisible();
+    notifyListeners();
+  }
+
+  /// Moves the visible file at [from] to [to], both indexes in [visible].
+  /// The list then keeps this order as it is until a column is clicked.
+  void moveVisible(int from, int to) {
+    if (from == to || from < 0 || to < 0 || from >= _visible.length || to >= _visible.length) return;
+    final visibleOrder = List.of(_visible);
+    visibleOrder.insert(to, visibleOrder.removeAt(from));
+    final shown = {for (final entry in _visible) entry.key};
+    var next = 0;
+    for (var index = 0; index < _files.length; index++) {
+      if (shown.contains(_files[index].key)) _files[index] = visibleOrder[next++];
+    }
+    _manualOrder = true;
     _recomputeVisible();
     notifyListeners();
   }
@@ -378,9 +400,11 @@ class AppModel extends ChangeNotifier {
 
   void _recomputeVisible() {
     final list = [for (final entry in _files) if (_filter.matches(entry.name)) entry];
-    final column = sortColumn;
-    final reversed = descending;
-    list.sort((a, b) => column.compare(a, b, descending: reversed));
+    if (!_manualOrder) {
+      final column = sortColumn;
+      final reversed = descending;
+      list.sort((a, b) => column.compare(a, b, descending: reversed));
+    }
     _visible = list;
   }
 

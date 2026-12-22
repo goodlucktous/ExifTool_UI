@@ -82,9 +82,9 @@ class _SidePanelState extends State<SidePanel> with SingleTickerProviderStateMix
             dividerColor: theme.colorScheme.outlineVariant,
             overlayColor: WidgetStatePropertyAll(theme.colorScheme.onSurface.withValues(alpha: 0.06)),
             tabs: [
-              Tab(text: tr('预览'), height: 36),
-              Tab(text: tr('元数据'), height: 36),
-              Tab(text: tr('操作'), height: 36),
+              Tab(height: 36, child: Text(tr('预览'), style: const TextStyle(fontWeight: FontWeight.bold))),
+              Tab(height: 36, child: Text(tr('元数据'), style: const TextStyle(fontWeight: FontWeight.bold))),
+              Tab(height: 36, child: Text(tr('操作'), style: const TextStyle(fontWeight: FontWeight.bold))),
             ],
           ),
         ),

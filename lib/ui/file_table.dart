@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/dates.dart';
 import '../core/model/file_entry.dart';
+import '../core/settings_store.dart';
 import '../i18n/i18n.dart';
 import '../state/app_model.dart';
 import 'app_theme.dart';
@@ -61,13 +64,16 @@ String? _date(DateTime? value) => value == null ? null : formatDisplayDate(value
 /// copies its whole text, so a name that is cut short by the column still
 /// arrives complete.
 class _Field {
-  const _Field(this.text, this.pointer);
+  const _Field(this.text, this.pointer, this.entry);
 
   final String? text;
 
   /// The pointer of the right-click that picked this cell: a right-click
   /// somewhere else carries another pointer, so it can be told apart.
   final int pointer;
+
+  /// The file of the row the right-click landed on.
+  final FileEntry entry;
 }
 
 // The columns that take the room that is left have the width 0.
@@ -134,8 +140,15 @@ class _FileTableState extends State<FileTable> {
   String _selectedText = '';
 
   static const _rowHeight = 27.0;
+  static const _listRowHeight = 26.0;
   static const _headerHeight = 32.0;
+  static const _handleWidth = 22.0;
   static const _checkWidth = 40.0;
+
+  /// Tiles across and the height of a tile row in the icon views, written
+  /// while the grid is laid out so that the arrow keys can scroll to a file.
+  var _gridColumns = 1;
+  var _gridRowHeight = 120.0;
 
   /// How far the left and right arrows move the columns.
   static const _sidewaysStep = 120.0;
@@ -192,11 +205,60 @@ class _FileTableState extends State<FileTable> {
     _reveal(next);
   }
 
+  /// The arrow keys move between files: in the icon views to the neighbour
+  /// above, below, left or right in the grid; in the other views up and down
+  /// step through the list and left and right move the columns sideways.
+  void _moveArrow(int dx, int dy) {
+    final view = widget.model.settings.fileView;
+    if (view != FileView.largeIcons && view != FileView.smallIcons) {
+      if (dx != 0) {
+        _scrollSideways(dx * _sidewaysStep);
+      } else {
+        _moveCurrent(dy);
+      }
+      return;
+    }
+    final visible = widget.model.visible;
+    if (visible.isEmpty) return;
+    var index = visible.indexWhere((entry) => entry.key == widget.model.current?.key);
+    if (index < 0) {
+      widget.model.show(visible.first);
+      _reveal(0);
+      return;
+    }
+    final columns = math.max(1, _gridColumns);
+    final row = index ~/ columns;
+    final column = index % columns;
+    if (dx != 0) {
+      final nextColumn = column + dx;
+      if (nextColumn < 0 || nextColumn >= columns) return;
+      final next = row * columns + nextColumn;
+      if (next >= visible.length) return;
+      index = next;
+    } else {
+      final next = (index + dy * columns).clamp(0, visible.length - 1);
+      if (next == index) return;
+      index = next;
+    }
+    widget.model.show(visible[index]);
+    _reveal(index);
+  }
+
   void _reveal(int index) {
     if (!_vertical.hasClients) return;
     final position = _vertical.position;
-    final top = index * _rowHeight;
-    final bottom = top + _rowHeight;
+    final view = widget.model.settings.fileView;
+    final double top;
+    final double bottom;
+    if (view == FileView.largeIcons || view == FileView.smallIcons) {
+      final row = index ~/ math.max(1, _gridColumns);
+      top = row * _gridRowHeight;
+      bottom = top + _gridRowHeight;
+    } else {
+      final extent = view == FileView.list ? _listRowHeight : _rowHeight;
+      top = index * extent;
+      bottom = top + extent;
+    }
     final viewTop = position.pixels;
     final viewBottom = viewTop + position.viewportDimension;
     if (top < viewTop) {
@@ -239,6 +301,7 @@ class _FileTableState extends State<FileTable> {
   /// Widths of the two flexible columns, and of the whole table.
   (double, double, double) _layout(double available) {
     final fixed = _markWidth +
+        _handleWidth +
         _checkWidth +
         _columns().fold<double>(0, (sum, column) => sum + column.width);
     final left = math.max(0.0, available - fixed);
@@ -255,12 +318,12 @@ class _FileTableState extends State<FileTable> {
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): model.selectAll,
         const SingleActivator(LogicalKeyboardKey.escape): model.selectNone,
         const SingleActivator(LogicalKeyboardKey.insert, control: true): model.invertSelection,
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveCurrent(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveCurrent(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveArrow(0, -1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveArrow(0, 1),
         const SingleActivator(LogicalKeyboardKey.home): () => _moveCurrentTo(false),
         const SingleActivator(LogicalKeyboardKey.end): () => _moveCurrentTo(true),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _scrollSideways(-_sidewaysStep),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _scrollSideways(_sidewaysStep),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _moveArrow(-1, 0),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _moveArrow(1, 0),
         const SingleActivator(LogicalKeyboardKey.enter): _enterCurrent,
         const SingleActivator(LogicalKeyboardKey.space): _enterCurrent,
       },
@@ -284,7 +347,7 @@ class _FileTableState extends State<FileTable> {
             autofocus: true,
             child: ListenableBuilder(
               listenable: model,
-              builder: (context, _) => _dropZone(context, model.files.isEmpty ? _empty(context) : _table(context)),
+              builder: (context, _) => _dropZone(context, model.files.isEmpty ? _empty(context) : _content(context)),
             ),
           ),
         ),
@@ -298,6 +361,7 @@ class _FileTableState extends State<FileTable> {
   Widget _contextMenu(BuildContext context, SelectableRegionState state) {
     final dragged = _selectedText;
     final text = dragged.isNotEmpty ? dragged : (_contextField?.text ?? '');
+    final entry = _contextField?.entry;
     return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: state.contextMenuAnchors,
       buttonItems: [
@@ -311,6 +375,14 @@ class _FileTableState extends State<FileTable> {
                   showCopied(this.context);
                 },
         ),
+        if (entry != null)
+          ContextMenuButtonItem(
+            label: tr('打开文件目录'),
+            onPressed: () {
+              unawaited(showInFolder(entry));
+              state.hideToolbar();
+            },
+          ),
         if (dragged.isNotEmpty)
           ContextMenuButtonItem(
             label: tr('全选文本'),
@@ -391,6 +463,292 @@ class _FileTableState extends State<FileTable> {
     );
   }
 
+  Widget _content(BuildContext context) => switch (widget.model.settings.fileView) {
+        FileView.details => _table(context),
+        FileView.list => _list(context),
+        FileView.smallIcons => _grid(context, large: false),
+        FileView.largeIcons => _grid(context, large: true),
+      };
+
+  Widget _list(BuildContext context) => Scrollbar(
+        controller: _vertical,
+        thumbVisibility: true,
+        child: ReorderableListView.builder(
+          scrollController: _vertical,
+          itemCount: widget.model.visible.length,
+          itemExtent: _listRowHeight,
+          buildDefaultDragHandles: false,
+          onReorderItem: (oldIndex, newIndex) => widget.model.moveVisible(oldIndex, newIndex),
+          itemBuilder: (context, index) => _listRow(context, widget.model.visible[index], index),
+        ),
+      );
+
+  Widget _listRow(BuildContext context, FileEntry entry, int index) {
+    final model = widget.model;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selected = model.isSelected(entry);
+    final current = model.current?.key == entry.key;
+    final warning = entry.warning;
+    return InkWell(
+      key: ValueKey(entry.key),
+      onTap: () => _click(entry),
+      child: Container(
+        height: _listRowHeight,
+        decoration: BoxDecoration(
+          color: selected
+              ? scheme.secondaryContainer
+              : current
+                  ? scheme.primaryContainer.withValues(alpha: 0.55)
+                  : null,
+          border: Border(bottom: BorderSide(color: scheme.outlineVariant, width: 0.5)),
+        ),
+        foregroundDecoration: current ? BoxDecoration(border: Border.all(color: scheme.primary, width: 1)) : null,
+        child: Row(
+          children: [
+            SizedBox(
+              width: _markWidth,
+              child: ColoredBox(color: current ? scheme.primary : const Color(0x00000000)),
+            ),
+            SizedBox(
+              width: _handleWidth,
+              child: ReorderableDragStartListener(
+                index: index,
+                child: Tooltip(
+                  message: tr('拖动调整顺序'),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Icon(Icons.drag_indicator, size: 16, color: scheme.outline),
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: _checkWidth,
+              child: Theme(
+                data: theme.copyWith(visualDensity: const VisualDensity(horizontal: -4, vertical: -4)),
+                child: Checkbox(
+                  value: selected,
+                  onChanged: (_) {
+                    model.toggle(entry, extend: true);
+                    model.show(entry);
+                  },
+                ),
+              ),
+            ),
+            _thumbnail(context, entry, 18),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Listener(
+                onPointerDown: (event) {
+                  if ((event.buttons & kSecondaryMouseButton) != 0) {
+                    _contextField = _Field(p.basenameWithoutExtension(entry.name), event.pointer, entry);
+                  }
+                },
+                child: Tooltip(
+                  message: entry.path,
+                  waitDuration: const Duration(seconds: 1),
+                  child: Row(
+                    children: [
+                      if (warning != null)
+                        Tooltip(
+                          message: warning,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Icon(Icons.warning_amber_rounded, size: 14, color: scheme.error),
+                          ),
+                        ),
+                      Expanded(
+                        child: Text(
+                          entry.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: selected ? FontWeight.w600 : null),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(BuildContext context, {required bool large}) {
+    final tileWidth = large ? 152.0 : 108.0;
+    final tileHeight = large ? 192.0 : 120.0;
+    final iconSize = large ? 128.0 : 56.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _gridColumns = math.max(1, ((constraints.maxWidth - 8) / tileWidth).floor());
+        _gridRowHeight = tileHeight;
+        return Scrollbar(
+          controller: _vertical,
+          thumbVisibility: true,
+          child: GridView.builder(
+            controller: _vertical,
+            padding: const EdgeInsets.all(4),
+            itemCount: widget.model.visible.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: _gridColumns,
+              mainAxisExtent: tileHeight,
+            ),
+            itemBuilder: (context, index) => _tile(context, widget.model.visible[index], index, iconSize, large),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _tile(BuildContext context, FileEntry entry, int index, double iconSize, bool large) {
+    final model = widget.model;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selected = model.isSelected(entry);
+    final current = model.current?.key == entry.key;
+    final warning = entry.warning;
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) => details.data != index,
+      onAcceptWithDetails: (details) => model.moveVisible(details.data, index),
+      builder: (context, candidate, rejected) => Listener(
+        onPointerDown: (event) {
+          if ((event.buttons & kSecondaryMouseButton) != 0) {
+            _contextField = _Field(p.basenameWithoutExtension(entry.name), event.pointer, entry);
+          }
+        },
+        child: InkWell(
+          key: ValueKey(entry.key),
+          onTap: () => _click(entry),
+          child: Container(
+            decoration: BoxDecoration(
+              color: selected
+                  ? scheme.secondaryContainer
+                  : current
+                      ? scheme.primaryContainer.withValues(alpha: 0.55)
+                      : candidate.isNotEmpty
+                          ? scheme.primaryContainer
+                          : null,
+              border: Border.all(
+                color: current || candidate.isNotEmpty ? scheme.primary : scheme.outlineVariant.withValues(alpha: 0.4),
+                width: current ? 1.5 : 0.5,
+              ),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 24,
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 30,
+                        height: 24,
+                        child: Theme(
+                          data: theme.copyWith(visualDensity: const VisualDensity(horizontal: -4, vertical: -4)),
+                          child: Checkbox(
+                            value: selected,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            onChanged: (_) {
+                              model.toggle(entry, extend: true);
+                              model.show(entry);
+                            },
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (warning != null)
+                        Tooltip(
+                          message: warning,
+                          child: Icon(Icons.warning_amber_rounded, size: 14, color: scheme.error),
+                        ),
+                      Tooltip(
+                        message: tr('拖动调整顺序'),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: Draggable<int>(
+                            data: index,
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: Icon(Icons.drag_indicator, size: 18, color: scheme.primary),
+                            ),
+                            childWhenDragging: Opacity(
+                              opacity: 0.3,
+                              child: Icon(Icons.drag_indicator, size: 14, color: scheme.outline),
+                            ),
+                            child: Icon(Icons.drag_indicator, size: 14, color: scheme.outline),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Center(
+                    child: Tooltip(
+                      message: entry.path,
+                      waitDuration: const Duration(seconds: 1),
+                      child: _thumbnail(context, entry, iconSize),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                SizedBox(
+                  height: 32,
+                  child: Text(
+                    entry.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: large ? null : 12,
+                      fontWeight: selected ? FontWeight.w600 : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A small picture of the file for the list and icon views; formats that
+  /// cannot be decoded directly show an icon instead.
+  Widget _thumbnail(BuildContext context, FileEntry entry, double size) {
+    const raster = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'};
+    if (raster.contains(p.extension(entry.path).toLowerCase())) {
+      return Image.file(
+        File(entry.path),
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        cacheWidth: (size * 2).round(),
+        errorBuilder: (context, error, stack) => _fileIcon(context, entry, size),
+      );
+    }
+    return _fileIcon(context, entry, size);
+  }
+
+  Widget _fileIcon(BuildContext context, FileEntry entry, double size) {
+    final ext = p.extension(entry.path).toLowerCase();
+    final icon = const {'.mp4', '.mov', '.avi', '.mkv', '.wmv', '.m4v', '.webm', '.3gp'}.contains(ext)
+        ? Icons.movie_outlined
+        : const {'.mp3', '.wav', '.flac', '.aac', '.ogg', '.m4a'}.contains(ext)
+            ? Icons.music_note_outlined
+            : const {
+                '.tif', '.tiff', '.dng', '.cr2', '.cr3', '.nef', '.arw', '.raf', '.orf', '.rw2', '.heic', '.heif',
+              }.contains(ext)
+                ? Icons.photo_outlined
+                : Icons.insert_drive_file_outlined;
+    return Icon(icon, size: size * 0.75, color: Theme.of(context).colorScheme.outline);
+  }
+
   Widget _table(BuildContext context) => LayoutBuilder(
         builder: (context, constraints) {
           final (nameWidth, folderWidth, total) = _layout(constraints.maxWidth);
@@ -398,6 +756,10 @@ class _FileTableState extends State<FileTable> {
           return Scrollbar(
             controller: _vertical,
             thumbVisibility: true,
+            // The list sits inside the horizontal viewport, so its scroll
+            // notifications arrive one viewport deep and the default depth
+            // check would drop them, leaving the thumb stuck.
+            notificationPredicate: (notification) => notification.metrics.axis == Axis.vertical,
             child: Scrollbar(
               controller: _horizontal,
               thumbVisibility: true,
@@ -411,10 +773,13 @@ class _FileTableState extends State<FileTable> {
                     children: [
                       _header(context, nameWidth, folderWidth, columns),
                       Expanded(
-                        child: ListView.builder(
-                          controller: _vertical,
+                        child: ReorderableListView.builder(
+                          scrollController: _vertical,
                           itemCount: widget.model.visible.length,
                           itemExtent: _rowHeight,
+                          buildDefaultDragHandles: false,
+                          onReorderItem: (oldIndex, newIndex) =>
+                              widget.model.moveVisible(oldIndex, newIndex),
                           itemBuilder: (context, index) => _row(
                             context,
                             widget.model.visible[index],
@@ -448,6 +813,7 @@ class _FileTableState extends State<FileTable> {
         children: [
           // In line with the mark column of the rows.
           const SizedBox(width: _markWidth),
+          const SizedBox(width: _handleWidth),
           SizedBox(
             width: _checkWidth,
             child: Theme(
@@ -471,7 +837,7 @@ class _FileTableState extends State<FileTable> {
   Widget _headerCell(BuildContext context, _Column column, double width) {
     final theme = Theme.of(context);
     final sort = column.sort;
-    final active = sort != null && sort == widget.model.sortColumn;
+    final active = !widget.model.manualOrder && sort != null && sort == widget.model.sortColumn;
     final detail = column.detail;
     final message = sort == null
         ? (detail ?? column.title)
@@ -520,6 +886,7 @@ class _FileTableState extends State<FileTable> {
     final current = model.current?.key == entry.key;
     final warning = entry.warning;
     return InkWell(
+      key: ValueKey(entry.key),
       onTap: () => _click(entry),
       child: Container(
         height: _rowHeight,
@@ -542,6 +909,19 @@ class _FileTableState extends State<FileTable> {
             SizedBox(
               width: _markWidth,
               child: ColoredBox(color: current ? scheme.primary : const Color(0x00000000)),
+            ),
+            SizedBox(
+              width: _handleWidth,
+              child: ReorderableDragStartListener(
+                index: index,
+                child: Tooltip(
+                  message: tr('拖动调整顺序'),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Icon(Icons.drag_indicator, size: 16, color: scheme.outline),
+                  ),
+                ),
+              ),
             ),
             SizedBox(
               width: _checkWidth,
@@ -615,7 +995,11 @@ class _FileTableState extends State<FileTable> {
       // button is released.
       onPointerDown: (event) {
         if ((event.buttons & kSecondaryMouseButton) != 0) {
-          _contextField = _Field(value, event.pointer);
+          // Copying the file name leaves out the extension and its dot.
+          final copied = column.sort == SortColumn.name && value != null
+              ? p.basenameWithoutExtension(value)
+              : value;
+          _contextField = _Field(copied, event.pointer, entry);
         }
       },
       child: SizedBox(width: width, child: content),

@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'dart:math' as math;
+
 import 'package:exiftool_ui/core/exiftool.dart';
 import 'package:exiftool_ui/core/exiftool_locator.dart';
-import 'package:exiftool_ui/core/settings_store.dart';
+import 'package:exiftool_ui/core/settings_store.dart' show FileView, SettingsStore;
 import 'package:exiftool_ui/ops/date_ops.dart';
 import 'package:exiftool_ui/state/app_model.dart';
 import 'package:exiftool_ui/ui/actions/date_section.dart';
@@ -255,6 +257,80 @@ void main() {
     expect(model.current?.name, current);
   });
 
+  testWidgets('the arrow keys move between icons in the icon views', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg', 'f.jpg']);
+    await tester.tap(find.byTooltip('大图标'));
+    await calm(tester);
+    // Four tiles fit in a row at this window size: a–d, then e–f.
+    expect(model.visible.map((entry) => entry.name), ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg', 'f.jpg']);
+    await click(tester, row('a.jpg'));
+    expect(model.current?.name, 'a.jpg');
+
+    Future<void> arrow(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
+
+    await arrow(LogicalKeyboardKey.arrowRight);
+    expect(model.current?.name, 'b.jpg');
+    await arrow(LogicalKeyboardKey.arrowDown);
+    expect(model.current?.name, 'f.jpg');
+    await arrow(LogicalKeyboardKey.arrowLeft);
+    expect(model.current?.name, 'e.jpg');
+    await arrow(LogicalKeyboardKey.arrowUp);
+    expect(model.current?.name, 'a.jpg');
+    await arrow(LogicalKeyboardKey.arrowLeft);
+    expect(model.current?.name, 'a.jpg');
+    expect(model.selectedCount, 0);
+
+    // The same grid movement in the small-icon view.
+    await tester.tap(find.byTooltip('小图标'));
+    await calm(tester);
+    await click(tester, row('a.jpg'));
+    await arrow(LogicalKeyboardKey.arrowRight);
+    expect(model.current?.name, 'b.jpg');
+  });
+
+  testWidgets('the scrollbar of the details view follows the list and scrolls it', (tester) async {
+    // On Windows the scrollbar thumb can be dragged.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final names = [for (var i = 0; i < 60; i++) 'img_${i.toString().padLeft(2, '0')}.jpg'];
+    await open(tester, names);
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(of: find.byType(ReorderableListView), matching: find.byType(Scrollable)).first,
+        )
+        .position;
+    expect(position.pixels, 0);
+    expect(position.maxScrollExtent, greaterThan(0));
+
+    final table = tester.getRect(find.byType(FileTable));
+    final mouse = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(mouse.hover(table.center));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 200)));
+    await tester.pump();
+    final scrolled = position.pixels;
+    expect(scrolled, greaterThan(0));
+
+    // Drag the thumb back up: its place must follow the scrolled list.
+    const trackTop = 32.0;
+    final trackHeight = table.height - trackTop;
+    final total = position.maxScrollExtent + position.viewportDimension;
+    final thumbHeight = math.max(48.0, trackHeight * position.viewportDimension / total);
+    final thumbTop = trackTop + (trackHeight - thumbHeight) * scrolled / position.maxScrollExtent;
+    final gesture = await tester.startGesture(
+      Offset(table.right - 4, table.top + thumbTop + thumbHeight / 2),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, -60));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(position.pixels, lessThan(scrolled));
+  });
+
   testWidgets('Home and End jump to the first and last file', (tester) async {
     final names = [for (var i = 0; i < 40; i++) 'img_${i.toString().padLeft(2, '0')}.jpg'];
     await open(tester, names);
@@ -346,6 +422,17 @@ void main() {
     expect(model.selectedEntries.map((entry) => entry.name), ['a.jpg', 'b.jpg']);
   });
 
+  testWidgets('a file can be dragged to a new place in the list', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg', 'c.jpg']);
+    final handles = find.byIcon(Icons.drag_indicator);
+    expect(handles, findsNWidgets(3));
+
+    await tester.drag(handles.first, const Offset(0, 60));
+    await calm(tester);
+    expect([for (final entry in model.visible) entry.name], ['b.jpg', 'a.jpg', 'c.jpg']);
+    expect(model.manualOrder, isTrue);
+  });
+
   testWidgets('the right-click menu copies a whole field or a dragged selection', (tester) async {
     // The right-click of Windows, where a click outside a selection drops it
     // and the menu then offers the cell under the mouse.
@@ -377,12 +464,13 @@ void main() {
 
     Future<void> rightClick(Finder target) => rightClickAt(tester.getCenter(target));
 
-    // A right-click on the name copies the whole name, however much of it
-    // fits in the column.
+    // A right-click on the name copies the whole name without the extension,
+    // however much of it fits in the column.
     await rightClick(row('DSC_0001 a rather long file name.jpg'));
+    expect(find.text('打开文件目录'), findsOneWidget);
     await tester.tap(find.text('复制'));
     await calm(tester);
-    expect(copied.last, 'DSC_0001 a rather long file name.jpg');
+    expect(copied.last, 'DSC_0001 a rather long file name');
 
     // And the same for another column: the shooting time.
     await rightClick(find.text('2023-05-06 07:08:09'));
@@ -520,6 +608,110 @@ void main() {
     expect(find.textContaining(r'${filesequence'), findsOneWidget);
   });
 
+  testWidgets('a typed date time stays when the operation menu changes', (tester) async {
+    await open(tester, ['a.jpg']);
+    await openActions(tester);
+    await tester.enterText(dateField(), '2024-01-15 10:30:00');
+    await tester.pump();
+
+    for (final title in ['日期和文件时间一起设置', '按顺序递增时间']) {
+      await pickMode(tester, title);
+      expect(tester.widget<TextField>(dateField()).controller!.text, '2024-01-15 10:30:00');
+    }
+    await pickMode(tester, '平移日期');
+    expect(find.text('改为'), findsNothing);
+    await pickMode(tester, '设置为指定的日期时间');
+    expect(tester.widget<TextField>(dateField()).controller!.text, '2024-01-15 10:30:00');
+  });
+
+  testWidgets('the history button lists the last five date times and copies one', (tester) async {
+    await open(tester, ['a.jpg']);
+    await openActions(tester);
+    for (var day = 1; day <= 6; day++) {
+      await tester.enterText(dateField(), '2024-01-0$day 10:00:00');
+      await tester.pump();
+      await tester.tap(find.text('历史'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
+    expect(model.settings.recentDateTimes, [
+      for (var day = 6; day >= 2; day--) '2024-01-0$day 10:00:00',
+    ]);
+
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.copy_outlined), findsNWidgets(5));
+    expect(find.text('2024-01-01 10:00:00'), findsNothing);
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final copy = find.byIcon(Icons.copy_outlined).first;
+    expect(copy, findsOneWidget);
+    await tester.tap(copy);
+    await calm(tester);
+    expect(copied, ['2024-01-06 10:00:00']);
+    expect(find.text('已复制到剪贴板'), findsOneWidget);
+  });
+
+  testWidgets('tapping a history date loads it into the date field', (tester) async {
+    await open(tester, ['a.jpg']);
+    await openActions(tester);
+    await tester.enterText(dateField(), '2024-01-01 10:00:00');
+    await tester.pump();
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(dateField(), '2024-01-02 10:00:00');
+    await tester.pump();
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2024-01-01 10:00:00'));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(dateField()).controller!.text, '2024-01-01 10:00:00');
+    expect(find.byIcon(Icons.copy_outlined), findsNothing);
+  });
+
+  testWidgets('the file list switches between large icons, small icons and details', (tester) async {
+    await open(tester, ['a.jpg', 'b.jpg', 'c.jpg']);
+    expect(find.byTooltip('列表'), findsNothing);
+
+    for (final (tooltip, view) in const [
+      ('大图标', FileView.largeIcons),
+      ('小图标', FileView.smallIcons),
+    ]) {
+      await tester.tap(find.byTooltip(tooltip));
+      await calm(tester);
+      expect(model.settings.fileView, view);
+      expect(row('a.jpg'), findsOneWidget);
+      expect(row('b.jpg'), findsOneWidget);
+      expect(row('c.jpg'), findsOneWidget);
+      expect(find.text('文件名'), findsNothing);
+    }
+
+    // Selecting and checking still work in an icon view.
+    await tester.tap(find.byTooltip('小图标'));
+    await calm(tester);
+    await click(tester, row('a.jpg'));
+    expect(model.current?.name, 'a.jpg');
+    await click(tester, checkboxOf('a.jpg'));
+    expect(model.selectedEntries.map((entry) => entry.name), ['a.jpg']);
+    await click(tester, row('b.jpg'), control: true);
+    expect(model.selectedEntries.map((entry) => entry.name), ['a.jpg', 'b.jpg']);
+
+    await tester.tap(find.byTooltip('详细信息'));
+    await calm(tester);
+    expect(model.settings.fileView, FileView.details);
+    expect(find.text('文件名'), findsOneWidget);
+    expect(row('a.jpg'), findsOneWidget);
+  });
+
   testWidgets('operation buttons stay grey until files are selected, on every page', (tester) async {
     await open(tester, ['a.jpg']);
     await openActions(tester);
@@ -618,12 +810,12 @@ void main() {
 
     await tester.tap(find.text('预览新文件名…'));
     await until(tester, () => find.text('确认变更：自定义重命名').evaluate().isNotEmpty);
-    expect(find.text('旅行_.jpg'), findsOneWidget);
     expect(find.text('旅行_-1.jpg'), findsOneWidget);
+    expect(find.text('旅行_-2.jpg'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, '执行'));
     await settle(tester);
-    expect(model.visible.map((entry) => entry.name), ['旅行_.jpg', '旅行_-1.jpg']);
+    expect(model.visible.map((entry) => entry.name), ['旅行_-1.jpg', '旅行_-2.jpg']);
     expect(model.canUndoRename, isTrue);
 
     final undo = find.text('撤销上次重命名（2 个文件）');

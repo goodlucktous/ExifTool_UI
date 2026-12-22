@@ -444,28 +444,26 @@ void main() {
 
       final outcome = await runner.run(preview.plan);
       await expectOk(outcome, 4);
-      // Files processed in the order they were given: the first keeps the
-      // plain name, the others get a number.
+      // Files processed in the order they were given: a shared name is
+      // numbered from -1 on, the first file included.
       final names = box.root.listSync().map((entity) => p.basename(entity.path)).toSet();
       expect(names, {
-        '20240115_103015.jpg',
         '20240115_103015-1.jpg',
-        '20240115_103015-2.JPG', // the extension is kept as it was
+        '20240115_103015-2.jpg',
+        '20240115_103015-3.JPG', // the extension is kept as it was
         'no-date.jpg',
       });
       expect(outcome.count(OutcomeStatus.renamed), 3);
-      expect(outcome.renamedTo[files[0]], box.path('20240115_103015.jpg'));
-      expect(outcome.renamedTo[files[1]], box.path('20240115_103015-1.jpg'));
-      // The preview could not see that `.JPG` clashes with the `.jpg` it
-      // had just planned: Windows does not tell them apart. ExifTool added
-      // a number while renaming, reported the real name, and so does the app.
-      expect(preview.plan.renamedTo[files[2]], box.path('20240115_103015.JPG'));
-      expect(preview.plan.note, contains('大小写'));
-      expect(outcome.renamedTo[files[2]], box.path('20240115_103015-2.JPG'));
-      final warnings = outcome.outcomes.where((item) => item.status == OutcomeStatus.renamed && (item.detail?.isNotEmpty ?? false)).toList();
-      expect(warnings.single.path, files[2]);
-      expect(warnings.single.detail, contains('20240115_103015-2.JPG'));
-      expect(outcome.problems.single.path, files[2]);
+      expect(outcome.renamedTo[files[0]], box.path('20240115_103015-1.jpg'));
+      expect(outcome.renamedTo[files[1]], box.path('20240115_103015-2.jpg'));
+      // `.JPG` clashes with the `.jpg` planned before it, as Windows does
+      // not tell letter case apart. The preview numbers it the same way the
+      // real rename does, so the planned names and the outcome agree.
+      expect(preview.plan.renamedTo[files[2]], box.path('20240115_103015-3.JPG'));
+      expect(preview.plan.note, isNull);
+      expect(outcome.renamedTo[files[2]], box.path('20240115_103015-3.JPG'));
+      expect(outcome.renamedTo, preview.plan.renamedTo);
+      expect(outcome.problems, isEmpty);
       expect(outcome.renamedTo.keys.any((path) => File(path).existsSync()), isFalse);
       // The file without a date was never given to ExifTool and is reported
       // as skipped, with the reason.
@@ -533,12 +531,12 @@ void main() {
         exiftool!,
         RenameRequest(files: selected, sourceTag: 'DateTimeOriginal', format: '%Y%m%d_%H%M%S%%-c.%%e'),
       );
-      expect(preview.plan.renamedTo[files[0]], box.path('20240115_103015.jpg'));
-      expect(preview.plan.renamedTo[files[2]], box.path('20240115_103015-1.jpg'));
-      expect(preview.plan.renamedTo[files[4]], box.path('20240115_103015-2.jpg'));
+      expect(preview.plan.renamedTo[files[0]], box.path('20240115_103015-1.jpg'));
+      expect(preview.plan.renamedTo[files[2]], box.path('20240115_103015-2.jpg'));
+      expect(preview.plan.renamedTo[files[4]], box.path('20240115_103015-3.jpg'));
       final outcome = await runner.run(preview.plan);
       await expectOk(outcome, 3);
-      expect(File(box.path('20240115_103015-2.jpg')).existsSync(), isTrue);
+      expect(File(box.path('20240115_103015-3.jpg')).existsSync(), isTrue);
     });
 
     test('numbering goes on across folders', () async {
@@ -550,12 +548,12 @@ void main() {
         exiftool!,
         RenameRequest(files: [a, b, c], sourceTag: 'DateTimeOriginal', format: '%Y%m%d_%H%M%S%%-c.%%e'),
       );
-      expect(preview.plan.renamedTo[a], p.join(box.root.path, 'sub1', '20240115_103015.jpg'));
-      expect(preview.plan.renamedTo[b], p.join(box.root.path, 'sub2', '20240115_103015-1.jpg'));
-      expect(preview.plan.renamedTo[c], p.join(box.root.path, 'sub3', '20240115_103015-2.jpg'));
+      expect(preview.plan.renamedTo[a], p.join(box.root.path, 'sub1', '20240115_103015-1.jpg'));
+      expect(preview.plan.renamedTo[b], p.join(box.root.path, 'sub2', '20240115_103015-2.jpg'));
+      expect(preview.plan.renamedTo[c], p.join(box.root.path, 'sub3', '20240115_103015-3.jpg'));
       final outcome = await runner.run(preview.plan);
       await expectOk(outcome, 3);
-      expect(File(p.join(box.root.path, 'sub3', '20240115_103015-2.jpg')).existsSync(), isTrue);
+      expect(File(p.join(box.root.path, 'sub3', '20240115_103015-3.jpg')).existsSync(), isTrue);
     });
   });
 

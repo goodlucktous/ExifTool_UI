@@ -133,8 +133,7 @@ class _RenameSectionState extends State<RenameSection> {
     final custom = _mode == RenameMode.custom;
     return ActionPage(children: [
       SectionCard(
-        title: tr(custom ? '自定义重命名' : '按日期重命名'),
-        command: _command,
+        title: tr('命名方式'),
         icon: Icons.drive_file_rename_outline,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -151,6 +150,8 @@ class _RenameSectionState extends State<RenameSection> {
               onChanged: (value) => setState(() => _mode = value!),
             ),
             const SizedBox(height: 6),
+            Text(_command, style: commandStyle),
+            const SizedBox(height: 4),
             Hint(tr(custom
                 ? '自己写一段文字作为新文件名的开头，后面固定加上 %%-c.%%e'
                 : '用拍摄时间或文件时间算出新文件名')),
@@ -178,7 +179,7 @@ class _RenameSectionState extends State<RenameSection> {
               const SizedBox(height: 6),
               Hint(
                 problem ??
-                    tr('新文件名 = 自定义字符 + %%-c.%%e：重名时自动加 -1、-2，%%e 保留原扩展名。\n'
+                    tr('新文件名 = 自定义字符 + %%-c.%%e：同名时按顺序加 -1、-2，%%e 保留原扩展名。\n'
                         '例如：{example}', {'example': _exampleName('${tr('自定义字符')}.jpg', customRenameSuffix)}),
                 warn: problem != null,
               ),
@@ -238,7 +239,7 @@ class _RenameSectionState extends State<RenameSection> {
               const SizedBox(height: 6),
               Hint(
                 problem ??
-                    tr('%Y 年　%m 月　%d 日　%H 时　%M 分　%S 秒　%%-c 重名时加 -1、-2　%%e 保留原扩展名\n'
+                    tr('%Y 年　%m 月　%d 日　%H 时　%M 分　%S 秒　%%-c 重名时依次加 -1、-2　%%e 保留原扩展名\n'
                         '格式以 IMG_ 开头时，视频文件会自动改用 VID_ 前缀'),
                 warn: problem != null,
               ),

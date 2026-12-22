@@ -1,4 +1,6 @@
 import 'package:flutter/services.dart';
+import 'dart:io' show exit;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -226,7 +228,7 @@ class HomeScreenState extends State<HomeScreen> {
                 item(tr('重新读取列表'), idle && (hasFiles || opened != null) ? model.refresh : null, hint: 'F5'),
                 item(tr('把所选文件移出列表'), idle && hasSelection ? model.removeSelected : null),
                 divider,
-                item(tr('退出'), () => SystemNavigator.pop()),
+                item(tr('退出'), () => exit(0)),
               ],
               child: _menuLabel(tr('文件')),
             ),

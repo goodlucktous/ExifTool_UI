@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/dates.dart';
@@ -72,7 +73,7 @@ class _DateSectionState extends State<DateSection> {
   String _source = 'DateTimeOriginal';
 
   final _date = TextEditingController();
-  final _start = TextEditingController();
+  final _historyMenu = MenuController();
   final _step = TextEditingController(text: '10');
   final _years = TextEditingController();
   final _months = TextEditingController(text: '1');
@@ -83,7 +84,7 @@ class _DateSectionState extends State<DateSection> {
 
   @override
   void dispose() {
-    for (final controller in [_date, _start, _step, _years, _months, _days, _hours, _minutes, _seconds]) {
+    for (final controller in [_date, _step, _years, _months, _days, _hours, _minutes, _seconds]) {
       controller.dispose();
     }
     super.dispose();
@@ -192,6 +193,7 @@ class _DateSectionState extends State<DateSection> {
       case _Mode.setWithTimes:
         final value = tryParseUserDate(_date.text);
         if (value == null) throw ArgumentError(tr('日期和时间认不出来，请写成 2024-01-15 10:30:00 这样的形式'));
+        _rememberDate(value);
         final withTimes = _mode == _Mode.setWithTimes;
         return setDates(
           files,
@@ -217,8 +219,9 @@ class _DateSectionState extends State<DateSection> {
         if (shift.isZero) throw ArgumentError(tr('请填写要平移多少'));
         return shiftDates(files, shift, write: write, dateTags: tags);
       case _Mode.sequence:
-        final start = tryParseUserDate(_start.text);
+        final start = tryParseUserDate(_date.text);
         if (start == null) throw ArgumentError(tr('起始时间认不出来，请写成 2024-01-15 10:30:00 这样的形式'));
+        _rememberDate(start);
         final step = int.tryParse(_step.text.trim());
         if (step == null) throw ArgumentError(tr('递增的秒数要填一个整数，可以是负数'));
         return sequenceDates(
@@ -268,7 +271,7 @@ class _DateSectionState extends State<DateSection> {
             const SizedBox(height: 4),
             ListenableBuilder(
               listenable: Listenable.merge([
-                _date, _start, _step, _years, _months, _days, _hours, _minutes, _seconds,
+                _date, _step, _years, _months, _days, _hours, _minutes, _seconds,
               ]),
               builder: (context, _) => Text(_command(mode), style: commandStyle),
             ),
@@ -291,6 +294,89 @@ class _DateSectionState extends State<DateSection> {
     ]);
   }
 
+  void _rememberDate(DateTime value) {
+    final text = formatDisplayDate(value);
+    final recent = widget.model.settings.recentDateTimes;
+    if (recent.isNotEmpty && recent.first == text) return;
+    widget.model.updateSettings((settings) => settings.recentDateTimes = [
+          text,
+          ...recent.where((item) => item != text),
+        ].take(5).toList());
+    if (mounted) setState(() {});
+  }
+
+  Widget _dateRow(String label, {bool clear = false}) => Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          DateTimeField(controller: _date, label: tr(label), width: 200),
+          TextButton(
+            onPressed: () => _date.text = formatDisplayDate(DateTime.now()),
+            child: Text(tr('现在')),
+          ),
+          _historyButton(),
+          if (clear)
+            TextButton(
+              onPressed: () {
+                _date.clear();
+                setState(() => _timeZone = false);
+              },
+              child: Text(tr('清除')),
+            ),
+        ],
+      );
+
+  Widget _historyButton() => MenuAnchor(
+        controller: _historyMenu,
+        menuChildren: [
+          if (widget.model.settings.recentDateTimes.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(tr('暂无历史记录')),
+            )
+          else
+            for (final value in widget.model.settings.recentDateTimes.take(5))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(4),
+                      onTap: () {
+                        _date.text = value;
+                        _historyMenu.close();
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        child: Text(value),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: tr('复制'),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: value));
+                        if (mounted) showCopied(context);
+                      },
+                      icon: const Icon(Icons.copy_outlined, size: 16),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+              ),
+        ],
+        builder: (context, controller, _) => TextButton(
+          onPressed: () {
+            final value = tryParseUserDate(_date.text);
+            if (value != null) _rememberDate(value);
+            controller.isOpen ? controller.close() : controller.open();
+          },
+          child: Text(tr('历史')),
+        ),
+      );
+
   /// What the selected operation needs to know, and, where it applies,
   /// which of the date tags to write.
   Widget _parameters(ThemeData theme) => Column(
@@ -303,29 +389,12 @@ class _DateSectionState extends State<DateSection> {
 
   List<Widget> _controls(ThemeData theme) => switch (_mode) {
         _Mode.set => [
-            Row(
-              children: [
-                DateTimeField(controller: _date, label: tr('改为'), width: 200),
-                TextButton(onPressed: () => _date.text = formatDisplayDate(DateTime.now()), child: Text(tr('现在'))),
-                TextButton(
-                  onPressed: () {
-                    _date.clear();
-                    setState(() => _timeZone = false);
-                  },
-                  child: Text(tr('清除')),
-                ),
-              ],
-            ),
+            _dateRow('改为', clear: true),
             _check(tr('同时写入时区偏移（OffsetTime）'), _timeZone, (value) => _timeZone = value),
             Hint(tr('只写日期不写时间时，时间部分按 00:00:00。')),
           ],
         _Mode.setWithTimes => [
-            Row(
-              children: [
-                DateTimeField(controller: _date, label: tr('全部改为'), width: 200),
-                TextButton(onPressed: () => _date.text = formatDisplayDate(DateTime.now()), child: Text(tr('现在'))),
-              ],
-            ),
+            _dateRow('全部改为'),
             const SizedBox(height: 4),
             Hint(tr('Linux 不能设置文件的创建时间，那里只改修改时间，预览里会注明。')),
           ],
@@ -378,12 +447,7 @@ class _DateSectionState extends State<DateSection> {
             ),
           ],
         _Mode.sequence => [
-            Row(
-              children: [
-                DateTimeField(controller: _start, label: tr('第 1 个文件的时间'), width: 200),
-                TextButton(onPressed: () => _start.text = formatDisplayDate(DateTime.now()), child: Text(tr('现在'))),
-              ],
-            ),
+            _dateRow('第 1 个文件的时间'),
             const SizedBox(height: 16),
             Wrap(
               spacing: 10,

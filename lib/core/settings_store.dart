@@ -5,6 +5,9 @@ import 'package:path/path.dart' as p;
 
 import 'paths.dart';
 
+/// How the file list shows its files.
+enum FileView { details, list, smallIcons, largeIcons }
+
 /// Everything the app remembers between runs.
 class Settings {
   Settings({
@@ -14,11 +17,14 @@ class Settings {
     this.renameFormat = defaultRenameFormat,
     this.customRenameText = '',
     List<String>? recentFolders,
+    List<String>? recentDateTimes,
     this.themeMode = 'system',
     this.languageMode = 'system',
     this.includeAllTypes = false,
     this.recursiveScan = false,
-  }) : recentFolders = recentFolders ?? <String>[];
+    this.fileView = FileView.details,
+  }) : recentFolders = recentFolders ?? <String>[],
+       recentDateTimes = recentDateTimes ?? <String>[];
 
   /// The name pattern suggested by the command notes:
   /// `20240115_103000.jpg`, with `-1` appended when names would clash.
@@ -44,6 +50,9 @@ class Settings {
   String customRenameText;
   List<String> recentFolders;
 
+  /// The date and time values typed on the date page, newest first.
+  List<String> recentDateTimes;
+
   /// `system`, `light` or `dark`.
   String themeMode;
 
@@ -51,6 +60,7 @@ class Settings {
   String languageMode;
   bool includeAllTypes;
   bool recursiveScan;
+  FileView fileView;
 
   Settings clone() => Settings(
     exiftoolPath: exiftoolPath,
@@ -59,10 +69,12 @@ class Settings {
     renameFormat: renameFormat,
     customRenameText: customRenameText,
     recentFolders: List.of(recentFolders),
+    recentDateTimes: List.of(recentDateTimes),
     themeMode: themeMode,
     languageMode: languageMode,
     includeAllTypes: includeAllTypes,
     recursiveScan: recursiveScan,
+    fileView: fileView,
   );
 
   Map<String, Object?> toJson() => {
@@ -73,10 +85,12 @@ class Settings {
     'renameFormat': renameFormat,
     'customRenameText': customRenameText,
     'recentFolders': recentFolders,
+    'recentDateTimes': recentDateTimes,
     'themeMode': themeMode,
     'languageMode': languageMode,
     'includeAllTypes': includeAllTypes,
     'recursiveScan': recursiveScan,
+    'fileView': fileView.name,
   };
 
   static Settings fromJson(Object? json) {
@@ -89,6 +103,7 @@ class Settings {
     final savedMode = text('themeMode');
     final savedLanguage = text('languageMode');
     final savedFolders = map['recentFolders'];
+    final savedDates = map['recentDateTimes'];
     return Settings(
       exiftoolPath: _blankToNull(text('exiftoolPath')),
       overwriteOriginal: flag('overwriteOriginal', defaults.overwriteOriginal),
@@ -103,6 +118,10 @@ class Settings {
         for (final folder in savedFolders is List ? savedFolders : const [])
           if (folder is String && folder.trim().isNotEmpty) folder,
       ],
+      recentDateTimes: [
+        for (final value in savedDates is List ? savedDates : const [])
+          if (value is String && value.trim().isNotEmpty) value,
+      ].take(5).toList(),
       themeMode: const ['system', 'light', 'dark'].contains(savedMode)
           ? savedMode!
           : defaults.themeMode,
@@ -111,6 +130,7 @@ class Settings {
           : defaults.languageMode,
       includeAllTypes: flag('includeAllTypes', defaults.includeAllTypes),
       recursiveScan: flag('recursiveScan', defaults.recursiveScan),
+      fileView: FileView.values.asNameMap()[text('fileView')] ?? defaults.fileView,
     );
   }
 

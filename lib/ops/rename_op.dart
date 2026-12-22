@@ -487,61 +487,7 @@ class RenamePreview {
 Future<RenamePreview> previewRename(
   ExifTool exiftool,
   RenameRequest request,
-) async => request.numbersAcrossFolders
-    ? _previewAcrossFolders(exiftool, request)
-    : _previewWithinFolders(exiftool, request);
-
-/// The usual case: ExifTool's copy number is used as it is.
-Future<RenamePreview> _previewWithinFolders(ExifTool exiftool, RenameRequest request) async {
-  final knownPaths = {for (final file in request.files) file};
-  final runs = <(ExifCommand, ExifOutput)>[];
-  final messagesByFile = <String, List<ExifMessage>>{};
-  // ExifTool prints the names with forward slashes; the app uses the
-  // platform's own spelling everywhere else.
-  final newPaths = <String, String>{};
-  for (final command in request.dryRunCommands()) {
-    final output = await exiftool.run(command, knownPaths: knownPaths);
-    if (output.startFailed || output.timedOut) {
-      throw ExifToolOutputError(tr('无法运行 ExifTool：{error}', {'error': output.stderr.trim()}));
-    }
-    runs.add((command, output));
-    for (final line in output.renames) {
-      newPaths[pathKey(line.from)] = p.normalize(line.to);
-    }
-    for (final file in request.files) {
-      final messages = output.messagesFor(file);
-      if (messages.isNotEmpty) (messagesByFile[pathKey(file)] ??= []).addAll(messages);
-    }
-  }
-  final renamedTo = _changesOf(request, newPaths, messagesByFile).renamedTo;
-  // Windows takes `A.JPG` and `a.jpg` for the same name. The dry run only
-  // numbers names that clash exactly, because the names it assigns are not
-  // on disk yet, so these files get their number only while renaming. The
-  // outcome reports the real names; here the user learns why.
-  final caseGroups = <String, int>{};
-  for (final target in renamedTo.values) {
-    final key = pathKey(target);
-    caseGroups[key] = (caseGroups[key] ?? 0) + 1;
-  }
-  final caseClashes = caseGroups.values.where((count) => count > 1).length;
-  return _previewFrom(
-    request,
-    runs: runs,
-    newPaths: newPaths,
-    messagesByFile: messagesByFile,
-    note: caseClashes == 0
-        ? null
-        : tr('有 {n} 组文件的新名字只在字母大小写上不同，Windows 不区分大小写，'
-            '实际改名时 ExifTool 会给它们加上序号。改名后的结果里会列出真正的文件名。', {'n': caseClashes}),
-  );
-}
-
-/// The files stay in their own folders and come from more than one folder.
-///
-/// ExifTool's copy number starts again in every folder, so the numbers are
-/// worked out here: they run on over the whole selection, and the files are
-/// renamed to the names worked out, one `-FileName` each.
-Future<RenamePreview> _previewAcrossFolders(ExifTool exiftool, RenameRequest request) async {
+) async {
   final knownPaths = {for (final file in request.files) file};
   final runs = <(ExifCommand, ExifOutput)>[];
   final messagesByFile = <String, List<ExifMessage>>{};
@@ -572,43 +518,64 @@ Future<RenamePreview> _previewAcrossFolders(ExifTool exiftool, RenameRequest req
       if (messages.isNotEmpty) (messagesByFile[pathKey(file)] ??= []).addAll(messages);
     }
   }
-  final newPaths = _numberAcrossFolders(request, markedPaths);
+  final newPaths = _numberFiles(request, markedPaths);
   return _previewFrom(request, runs: runs, newPaths: newPaths, messagesByFile: messagesByFile);
 }
 
-/// Puts a number on every name that would otherwise repeat, over the whole
-/// selection and no matter which folder a file is in.
-Map<String, String> _numberAcrossFolders(RenameRequest request, Map<String, String> markedPaths) {
+/// Puts a number on every name that would otherwise repeat.
+///
+/// Names are compared without letter case on Windows, as the file system
+/// does. When the files stay in their own folders and come from more than
+/// one folder, the numbers also run on over the whole selection.
+Map<String, String> _numberFiles(RenameRequest request, Map<String, String> markedPaths) {
   final numbered = <String, String>{};
   final usedNames = <String>{};
+  final usedNamesByFolder = <String, Set<String>>{};
+  final acrossFolders = request.numbersAcrossFolders;
+  // A bare name several files of this run would share is numbered from -1
+  // on, the first of them included.
+  final shares = <String, int>{};
+  for (final file in request.files) {
+    final markedPath = markedPaths[pathKey(file)];
+    if (markedPath == null) continue;
+    final name = p.basename(markedPath);
+    if (!name.contains(_copyMarker)) continue;
+    final bare = _nameKey(name.replaceAll(_copyMarker, ''));
+    final key = '${acrossFolders ? '' : pathKey(p.dirname(markedPath))}$bare';
+    shares[key] = (shares[key] ?? 0) + 1;
+  }
   // Names freed by an earlier rename of this run are free for the next file.
   final freedPaths = <String>{};
   for (final file in request.files) {
     final markedPath = markedPaths[pathKey(file)];
     if (markedPath == null) continue;
     final code = request._copyCodeOf(file);
-    final marker = p.basename(markedPath).indexOf(_copyMarker);
+    final name = p.basename(markedPath);
+    final marker = name.indexOf(_copyMarker);
     if (code == null || marker < 0) {
       numbered[pathKey(file)] = markedPath;
       continue;
     }
-    final name = p.basename(markedPath);
     final directory = p.dirname(markedPath);
     final bare = name.replaceRange(marker, marker + _copyMarker.length, '');
-    for (var copy = 0; ; copy++) {
+    final used = acrossFolders
+        ? usedNames
+        : (usedNamesByFolder[pathKey(directory)] ??= <String>{});
+    final shareKey = '${acrossFolders ? '' : pathKey(directory)}${_nameKey(bare)}';
+    for (var copy = (shares[shareKey] ?? 1) > 1 ? 1 : 0; ; copy++) {
       final candidate = p.normalize(p.join(
         directory,
         '${bare.substring(0, marker)}${_copySuffix(code, copy)}${bare.substring(marker)}',
       ));
       final key = pathKey(candidate);
-      // The name a file already has is always fine, even when another folder
-      // took it first: there is nothing to rename then.
+      // The name a file already has is always fine: there is nothing to
+      // rename then, even when another file took that name first.
       final sameName = samePath(candidate, file);
-      final taken = (!sameName && usedNames.contains(_nameKey(p.basename(candidate)))) ||
+      final taken = (!sameName && used.contains(_nameKey(p.basename(candidate)))) ||
           (!sameName && File(candidate).existsSync() && !freedPaths.contains(key));
       if (!taken) {
         numbered[pathKey(file)] = candidate;
-        usedNames.add(_nameKey(p.basename(candidate)));
+        used.add(_nameKey(p.basename(candidate)));
         freedPaths.add(pathKey(file));
         break;
       }
@@ -623,7 +590,6 @@ RenamePreview _previewFrom(
   required List<(ExifCommand, ExifOutput)> runs,
   required Map<String, String> newPaths,
   required Map<String, List<ExifMessage>> messagesByFile,
-  String? note,
 }) {
   final changes = _changesOf(request, newPaths, messagesByFile);
   final oldPaths = changes.renamedTo.keys.toList();
@@ -632,16 +598,11 @@ RenamePreview _previewFrom(
     runs: runs,
     plan: OpPlan(
       title: request.title,
-      commands: oldPaths.isEmpty
-          ? const []
-          : request.numbersAcrossFolders
-              ? request.renameToCommands(changes.renamedTo)
-              : request.applyCommands(oldPaths),
+      commands: oldPaths.isEmpty ? const [] : request.renameToCommands(changes.renamedTo),
       files: List.of(request.files),
       targets: oldPaths,
       changes: changes.rows,
       renamedTo: changes.renamedTo,
-      note: note,
     ),
   );
 }

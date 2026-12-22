@@ -117,9 +117,11 @@ void main() {
         preserveModifyTime: true,
         renameFormat: '%Y-%m-%d%%-c.%%e',
         recentFolders: [r'C:\photos', r'D:\more'],
+        recentDateTimes: ['2024-01-15 10:30:00', '2023-12-31 23:59:59'],
         themeMode: 'dark',
         includeAllTypes: true,
         recursiveScan: true,
+        fileView: FileView.smallIcons,
       );
       expect(Settings.fromJson(jsonDecode(jsonEncode(settings.toJson()))).toJson(), settings.toJson());
     });
@@ -135,6 +137,15 @@ void main() {
         Settings.defaultRenameFormat,
       );
       expect(Settings.fromJson({'recentFolders': 'not-a-list'}).recentFolders, isEmpty);
+      expect(Settings.fromJson({'recentDateTimes': 'not-a-list'}).recentDateTimes, isEmpty);
+      expect(Settings.fromJson({'fileView': 'list'}).fileView, FileView.list);
+      expect(Settings.fromJson({'fileView': 'unknown'}).fileView, FileView.details);
+      expect(
+        Settings.fromJson({
+          'recentDateTimes': [for (var day = 1; day <= 7; day++) '2024-01-0$day 10:00:00'],
+        }).recentDateTimes,
+        hasLength(5),
+      );
     });
 
     test('remembers the newest folder first, without repeats, at most ten', () {

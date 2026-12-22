@@ -160,6 +160,38 @@ void main() {
     }
   });
 
+  test('dragging files changes their order and a rename follows it', () async {
+    final files = box.images(['a.jpg', 'b.jpg']);
+    await model.addPaths(files);
+    model.selectAll();
+    await model.run(sequenceDates(model.selectedEntries, DateTime(2024, 1, 15, 10), Duration.zero, write: model.writeOptions()));
+
+    model.moveVisible(0, 1);
+    expect(model.manualOrder, isTrue);
+    expect(names(model.visible), ['b.jpg', 'a.jpg']);
+    expect(names(model.selectedEntries), ['b.jpg', 'a.jpg']);
+
+    final preview = await previewRename(
+      model.exiftool!,
+      RenameRequest(
+        files: model.selectedEntries.map((entry) => entry.path).toList(),
+        sourceTag: 'DateTimeOriginal',
+        format: '%Y%m%d_%H%M%S%%-c.%%e',
+      ),
+    );
+    expect(preview.renamedCount, 2);
+    expect(preview.plan.renamedTo[files[1]], box.path('20240115_100000-1.jpg'));
+    expect(preview.plan.renamedTo[files[0]], box.path('20240115_100000-2.jpg'));
+    final outcome = await model.run(preview.plan);
+    expect(outcome!.renamedTo, hasLength(2));
+    expect(outcome.count(OutcomeStatus.skipped), 0);
+    expect(names(model.visible), ['20240115_100000-1.jpg', '20240115_100000-2.jpg']);
+
+    model.sortBy(SortColumn.name);
+    expect(model.manualOrder, isFalse);
+    expect(names(model.visible), ['20240115_100000-1.jpg', '20240115_100000-2.jpg']);
+  });
+
   test('runs an operation and brings the list up to date', () async {
     await model.addPaths(box.images(['a.jpg', 'b.jpg', 'c.jpg']));
     model.toggle(model.visible[0], extend: false);

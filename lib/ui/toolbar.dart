@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/settings_store.dart';
 import '../i18n/i18n.dart';
 import '../state/app_model.dart';
 
@@ -56,6 +57,22 @@ class _ToolBarState extends State<ToolBar> {
     widget.model.removeListener(_followModel);
     _filter.dispose();
     super.dispose();
+  }
+
+  Widget _viewButton(BuildContext context, FileView view, IconData icon, String tooltip) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = widget.model.settings.fileView == view;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: () => widget.model.updateSettings((it) => it.fileView = view),
+      isSelected: selected,
+      icon: Icon(icon, size: 18),
+      visualDensity: VisualDensity.compact,
+      style: IconButton.styleFrom(
+        backgroundColor: selected ? scheme.secondaryContainer : null,
+        foregroundColor: selected ? scheme.onSecondaryContainer : null,
+      ),
+    );
   }
 
   /// A setting that changes what a folder scan returns takes effect at once.
@@ -150,6 +167,10 @@ class _ToolBarState extends State<ToolBar> {
                   onSelected: idle ? (value) => _withRescan(() => model.updateSettings((it) => it.includeAllTypes = value)) : null,
                 ),
               ),
+              divider,
+              _viewButton(context, FileView.largeIcons, Icons.grid_view_outlined, tr('大图标')),
+              _viewButton(context, FileView.smallIcons, Icons.view_module_outlined, tr('小图标')),
+              _viewButton(context, FileView.details, Icons.view_headline, tr('详细信息')),
               divider,
               Tooltip(
                 message: tr('全选（Ctrl+A）'),
